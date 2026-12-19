@@ -1,0 +1,2120 @@
+/**
+ * Stock Opname v2 — orchestrator aplikasi.
+ * - Mode "cloud": backend Supabase (RPC + RLS + outbox idempotent + cache offline).
+ * - Mode "authonly": Supabase auth saja, data operasional lokal.
+ * - Mode "local": 100% offline di perangkat (default bila config.js tidak diisi).
+ * - Mode "demo": lokal + data contoh (hanya jika window.SO_DEMO_MODE === true).
+ */
+import { readJson, writeJson, removeKey } from './core/jsonStore.js';
+import {
+  STATUS, STATUS_LABEL, STATUS_BADGE_CLASS, SESSION_STATUS_LABEL, ROLE, ROLE_LABEL,
+  ROLE_PERMISSIONS, PERMISSION_LABELS, validateNewPin, LOGIN_MAX_ATTEMPTS, LOGIN_LOCK_MS,
+} from './core/constants.js';
+import { normalizeState, emptyState } from './core/state.js';
+import { getUnitOptions, factorForUnit, toBaseQty } from './core/units.js';
+import { parseQty } from './core/qty.js';
+import { applyCount, applyVerify, canVerifyRole } from './core/items.js';
+import { sessionCodeFor, nextSessionCode, sessionsForWarehouse, defaultSessionForUser } from './core/sessions.js';
+import { buildCsv, buildJson, downloadBlob, safeFileName } from './core/export.js';
+import { parseSpreadsheetFile, mapRowsToItems } from './core/importer.js';
+import { formatDateTime, formatQty, formatSigned, debounce } from './utils/format.js';
+import { h, setChildren, clear, qs, safeHttpUrl } from './utils/html.js';
+import {
+  refreshIcons, icon, showToast, openModal, closeModal, closeAllModals, setupModalAccessibility,
+} from './ui/view.js';
+import { renderAuthScreen, renderConnectionScreen, describeConnection } from './ui/authView.js';
+import { createLocalBackend } from './backends/localBackend.js';
+import { createAuthOnlyBackend } from './backends/authOnlyBackend.js';
+
+const DECIMAL_UNITS = new Set(['kg', 'gram', 'g', 'liter', 'l', 'ml', 'm', 'm2', 'm3', 'ton', 'meter']);
+const PREF_KEY = 'so_prefs_v2';
+const SESSION_KEY = 'so_session_v2';
+const CONN_KEY = 'so_connection_v2';
+
+const ctx = {
+  backend: null,
+  token: null,
+  user: null,
+  state: normalizeState(emptyState()),
+  connection: null,
+  pendingLogin: null,
+  ui: { view: 'FORM_SO', filter: 'ALL', subWarehouse: 'ALL', areas: [], search: '', adminTab: 'GUDANG', countItemId: null, verifyItemId: null, hiddenIds: new Set() },
+  sync: { online: true, pending: 0, message: '' },
+  authBusy: false,
+  authError: '',
+  authMode: 'login',
+  authUsers: [],
+  lockedUntil: {},
+  scan: { stream: null, raf: null, detector: null, running: false, lastCode: '', lastAt: 0 },
+  syncing: false,
+};
+
+/* ======================================================================
+ * BOOT & BACKEND
+ * ==================================================================== */
+function readConnection() {
+  const saved = readJson(CONN_KEY, null);
+  if (saved) return saved;
+  const cfg = window.SO_SUPABASE_CONFIG || {};
+  if (cfg.url && cfg.anonKey && !/YOUR-|xxxx/i.test(cfg.url)) return { url: cfg.url, anonKey: cfg.anonKey };
+  return { url: '', anonKey: '' };
+}
+
+function createBackend(conn, demoMode) {
+  if (conn.url && conn.anonKey) return createSupabaseBackendLazy(conn);
+  return createLocalBackend({ demoMode });
+}
+
+function createSupabaseBackendLazy(conn) {
+  // Import dinamis: supabase-js hanya dimuat bila memang memakai mode cloud.
+  const holder = { kind: 'cloud' };
+  let real = null;
+  const proxy = new Proxy(holder, {
+    get(target, prop) {
+      if (prop === 'ready') return ensure();
+      if (prop === 'kind') return real ? real.kind : 'cloud';
+      if (prop === 'swap') return (b) => { real = b; };
+      if (real) {
+        const v = real[prop];
+        return typeof v === 'function' ? v.bind(real) : v;
+      }
+      return async (...args) => {
+        await ensure();
+        const v = real[prop];
+        return typeof v === 'function' ? v.apply(real, args) : v;
+      };
+    },
+  });
+  async function ensure() {
+    if (!real) {
+      const mod = await import('./backends/supabaseBackend.js');
+      real = mod.createSupabaseBackend(conn);
+    }
+    return real;
+  }
+  proxy.swap = (b) => { real = b; };
+  return proxy;
+}
+
+async function boot() {
+  setupModalAccessibility();
+  wireStaticHandlers();
+  ctx.connection = readConnection();
+  const demoMode = window.SO_DEMO_MODE === true;
+  ctx.backend = createBackend(ctx.connection, demoMode);
+  try {
+    await setupWithBackend();
+  } catch (err) {
+    console.error('[boot]', err);
+    failBoot(err);
+  }
+}
+
+async function setupWithBackend() {
+  let info;
+  try {
+    info = await ctx.backend.bootstrap();
+  } catch (err) {
+    console.warn('[boot] bootstrap cloud gagal, beralih ke mode data lokal', err);
+    const authOnly = createAuthOnlyBackend(ctx.connection);
+    if (typeof ctx.backend.swap === 'function') ctx.backend.swap(authOnly);
+    else ctx.backend = authOnly;
+    info = await ctx.backend.bootstrap();
+    info = { ...info, offlineFallback: true };
+  }
+  if (info && info.notMigrated) {
+    // Database Supabase ada tapi belum dimigrasi → jangan pakai tabel JSON lama.
+    const authOnly = createAuthOnlyBackend(ctx.connection);
+    if (typeof ctx.backend.swap === 'function') ctx.backend.swap(authOnly);
+    else ctx.backend = authOnly;
+    info = await ctx.backend.bootstrap();
+    ctx.authOnly = true;
+  }
+  ctx.backendInfo = info;
+  ctx.authUsers = info.users || [];
+
+  if (!info.hasAdmin) {
+    showAuth('claim-admin');
+    return;
+  }
+
+  // Coba pulihkan sesi tersimpan
+  const restored = await tryRestoreSession();
+  if (!restored) showAuth('login');
+}
+
+async function tryRestoreSession() {
+  let token = null;
+  if (ctx.backend.kind === 'cloud') {
+    const saved = readJson(SESSION_KEY, null);
+    if (saved && saved.token) token = saved.token;
+  } else if (typeof ctx.backend.restoreSession === 'function') {
+    token = ctx.backend.restoreSession();
+  }
+  if (!token) return false;
+  try {
+    const payload = await ctx.backend.getState(token);
+    ctx.token = token;
+    await onAuthenticated(payload, { skipPrefsPersist: false });
+    return true;
+  } catch (err) {
+    console.warn('[boot] restore gagal', err);
+    if (ctx.backend.kind === 'cloud') { removeKey(SESSION_KEY); ctx.backend.pauseQueue?.(); }
+    else if (ctx.backend.logout) { try { await ctx.backend.logout(); } catch { /* ignore */ } }
+    return false;
+  }
+}
+
+function failBoot(err) {
+  const bootScreen = qs('#bootScreen');
+  if (bootScreen) {
+    clear(bootScreen);
+    bootScreen.appendChild(h('div', { class: 'text-center space-y-2 max-w-xs' }, [
+      icon('cloud-off', 'w-8 h-8 text-rose-500 mx-auto'),
+      h('p', { class: 'font-bold text-slate-700' }, 'Gagal memuat aplikasi'),
+      h('p', { class: 'text-[11px] text-slate-500 break-words' }, String(err?.message || err)),
+      h('button', { type: 'button', class: 'mt-2 bg-blue-600 text-white text-xs font-bold px-4 py-2 rounded-xl', onclick: () => window.location.reload() }, 'Muat Ulang'),
+    ]));
+  }
+}
+
+/* ======================================================================
+ * AUTH SCREEN
+ * ==================================================================== */
+function showAuth(mode) {
+  ctx.authMode = mode;
+  ctx.authBusy = false;
+  qs('#mainApp').style.display = 'none';
+  qs('#mainApp').classList.add('hidden');
+  const el = qs('#authScreen');
+  el.classList.remove('hidden');
+  renderAuthScreen(el, {
+    mode: ctx.pendingLogin && mode === 'force-change-pin' ? 'force-change-pin' : mode,
+    users: ctx.authUsers,
+    selectedUserId: ctx.authSelectedUserId || '',
+    busy: ctx.authBusy,
+    error: ctx.authError,
+    user: ctx.pendingLogin?.user,
+    connectionInfo: describeConnection({ kind: ctx.backend.kind, demo: ctx.backendInfo?.demo }),
+    onSubmit: mode === 'claim-admin' ? handleClaimAdmin : (mode === 'force-change-pin' ? handleForceChangePin : handleLogin),
+    onOpenConnection: openConnectionScreen,
+    onLogout: handleLogout,
+  });
+}
+
+function showAuthError(msg) {
+  ctx.authError = msg;
+  ctx.authBusy = false;
+  showAuth(ctx.pendingLogin ? 'force-change-pin' : (ctx.authUsers.length === 0 ? 'claim-admin' : 'login'));
+}
+
+function openConnectionScreen() {
+  const el = qs('#authScreen');
+  el.classList.remove('hidden');
+  renderConnectionScreen(el, {
+    current: ctx.connection,
+    hasConfig: Boolean(ctx.connection.url),
+    onSave: ({ url, anonKey }) => {
+      writeJson(CONN_KEY, { url, anonKey });
+      window.location.reload();
+    },
+    onBack: () => showAuth(ctx.authMode),
+  });
+}
+
+async function handleClaimAdmin(payload) {
+  ctx.authBusy = true;
+  ctx.authError = '';
+  showAuth('claim-admin');
+  try {
+    const res = await ctx.backend.claimAdmin(payload);
+    if (ctx.backend.kind === 'cloud') writeJson(SESSION_KEY, { token: res.token, backend: 'cloud' });
+    ctx.token = res.token;
+    const statePayload = await ctx.backend.getState(res.token);
+    await onAuthenticated(statePayload);
+  } catch (err) {
+    showAuthError(String(err?.message || 'Gagal membuat admin.'));
+  }
+}
+
+async function handleLogin(userId, pin) {
+  const locked = ctx.lockedUntil[userId];
+  if (locked && locked > Date.now()) {
+    const mins = Math.max(1, Math.ceil((locked - Date.now()) / 60000));
+    showAuthError(`Terlalu banyak percobaan salah. Coba lagi dalam ${mins} menit.`);
+    return;
+  }
+  ctx.authBusy = true;
+  ctx.authError = '';
+  ctx.authSelectedUserId = userId;
+  showAuth('login');
+  try {
+    const res = await ctx.backend.login(userId, pin);
+    delete ctx.lockedUntil[userId];
+    ctx.token = res.token;
+    if (ctx.backend.kind === 'cloud') writeJson(SESSION_KEY, { token: res.token, backend: 'cloud' });
+    if (res.user?.mustChangePin) {
+      ctx.pendingLogin = { token: res.token, user: res.user, oldPin: pin };
+      ctx.authBusy = false;
+      showAuth('force-change-pin');
+      return;
+    }
+    const statePayload = await ctx.backend.getState(res.token);
+    await onAuthenticated(statePayload);
+  } catch (err) {
+    let msg = String(err?.message || 'Login gagal.');
+    if (/PIN salah/i.test(msg)) {
+      ctx._attempts = ctx._attempts || {};
+      const attempts = (ctx._attempts[userId] || 0) + 1;
+      ctx._attempts[userId] = attempts;
+      if (attempts >= LOGIN_MAX_ATTEMPTS) {
+        ctx.lockedUntil[userId] = Date.now() + LOGIN_LOCK_MS;
+        ctx._attempts[userId] = 0;
+        msg = `Terlalu banyak percobaan salah. Coba lagi dalam ${Math.ceil(LOGIN_LOCK_MS / 60000)} menit.`;
+      }
+    }
+    showAuthError(msg);
+  }
+}
+
+async function handleForceChangePin(newPin) {
+  ctx.authBusy = true;
+  ctx.authError = '';
+  showAuth('force-change-pin');
+  try {
+    const { token, oldPin } = ctx.pendingLogin || {};
+    await ctx.backend.changePin(token, oldPin || '', newPin);
+    ctx.pendingLogin = null;
+    const payload = await ctx.backend.getState(token);
+    await onAuthenticated(payload);
+  } catch (err) {
+    showAuthError(String(err?.message || 'Gagal mengganti PIN.'));
+  }
+}
+
+async function handleLogout() {
+  try {
+    if (ctx.backend?.logout) await ctx.backend.logout();
+  } catch (err) {
+    console.warn('[logout]', err);
+  }
+  ctx.token = null;
+  ctx.user = null;
+  ctx.pendingLogin = null;
+  ctx.state = normalizeState(emptyState());
+  ctx.ui = { view: 'FORM_SO', filter: 'ALL', subWarehouse: 'ALL', areas: [], search: '', adminTab: 'GUDANG', countItemId: null, verifyItemId: null, hiddenIds: new Set() };
+  removeKey(SESSION_KEY);
+  closeAllModals();
+  ctx.authError = '';
+  ctx.authSelectedUserId = '';
+  try { ctx.authUsers = (await ctx.backend.bootstrap()).users || ctx.authUsers; } catch { /* ignore */ }
+  showAuth(ctx.authUsers.length ? 'login' : 'claim-admin');
+}
+
+/* ======================================================================
+ * STATE & PREFS
+ * ==================================================================== */
+function readPrefs() {
+  return readJson(PREF_KEY, {}) || {};
+}
+
+function savePrefPrefs() {
+  if (!ctx.user) return;
+  const all = readPrefs();
+  all[ctx.user.id] = {
+    sessionCode: ctx.ui.sessionCode || null,
+    subWarehouse: ctx.ui.subWarehouse,
+    areas: ctx.ui.areas,
+    view: ctx.ui.view,
+    filter: ctx.ui.filter,
+  };
+  writeJson(PREF_KEY, all);
+}
+
+function loadPrefsFor(user) {
+  const all = readPrefs();
+  return all[user.id] || null;
+}
+
+function applyStatePayload(payload) {
+  const warehouses = Array.isArray(payload.warehouses) ? payload.warehouses : [];
+  const users = Array.isArray(payload.users) ? payload.users : [];
+  ctx.state.warehouses = warehouses.map((w) => ({
+    code: w.code,
+    name: w.name || w.code,
+    subWarehouses: (w.subWarehouses || []).map((s) => ({ id: s.id, name: s.name })),
+    areas: (w.areas || []).map((a) => ({ id: a.id, code: a.code, subWarehouseId: a.subWarehouseId || null })),
+  }));
+  ctx.state.users = users.map((u) => ({
+    id: u.id, name: u.name || 'User', role: u.role || ROLE.COUNTER, warehouseCode: u.warehouseCode || '',
+    mustChangePin: u.mustChangePin === true, active: u.active !== false, pinHash: u.pinHash || null,
+  }));
+  ctx.state.rolePermissions = normalizeState({ ...emptyState(), rolePermissions: payload.rolePermissions || {} }).rolePermissions;
+  ctx.state.driveUrl = payload.driveUrl || '';
+
+  const sessions = {};
+  for (const [key, s] of Object.entries(payload.sessions || {})) {
+    if (!s || typeof s !== 'object') continue;
+    const code = s.code || key;
+    sessions[code] = {
+      id: s.id || code,
+      code,
+      warehouseCode: s.warehouseCode || ctx.user?.warehouseCode || '',
+      status: ['OPEN', 'LOCKED', 'CLOSED'].includes(s.status) ? s.status : 'OPEN',
+      note: s.note || '',
+      createdAt: s.createdAt || new Date().toISOString(),
+      closedAt: s.closedAt || null,
+      closedBy: s.closedBy || null,
+      items: (s.items || []).map(fixRawItem),
+      auditLogs: (s.auditLogs || []).map((l) => ({ ...l, time: l.time || new Date().toISOString(), isSynced: l.isSynced !== false })),
+    };
+  }
+  ctx.state.sessions = sessions;
+
+  const payloadUser = payload.user ? { ...payload.user } : (ctx.user ? { id: ctx.user.id } : null);
+  ctx.user = mergeUser(payloadUser);
+  if (ctx.user && !ctx.state.users.some((u) => u.id === ctx.user.id)) ctx.state.users.push(ctx.user);
+}
+
+const ITEM_SIG = (i) => `${i.status}|${i.physQty}|${i.inputQty}|${i.inputUnit}|${i.note}|${i.verifiedNote}|${i.isFoundItem}`;
+
+/** Gabungkan sesi terbaru dari server dengan perubahan lokal yang belum tersinkron. */
+function mergeSessionFresh(prev, fresh) {
+  if (!prev) return fresh;
+  const pendingItems = (prev.items || []).filter((i) => i.isSynced === false);
+  const pendingOpIds = new Set((ctx.backend?.pendingOps?.() || []).map((o) => o.id));
+
+  const items = (fresh.items || []).map((fi) => {
+    const p = pendingItems.find((x) => x.id === fi.id);
+    if (!p) return fi;
+    if (ITEM_SIG(p) === ITEM_SIG(fi)) return { ...fi, isSynced: true };
+    return { ...p, isSynced: false };
+  });
+  for (const p of pendingItems) {
+    if (String(p.id).startsWith('pending-') && pendingOpIds.has(String(p.id).slice(8)) && !items.some((x) => x.id === p.id)) {
+      items.push(p);
+    }
+  }
+  const freshLogIds = new Set((fresh.auditLogs || []).map((l) => l.id));
+  const pendingLogs = (prev.auditLogs || []).filter((l) => {
+    if (l.isSynced !== false || freshLogIds.has(l.id)) return false;
+    if (String(l.id).startsWith('pending-')) return pendingOpIds.has(String(l.id).slice(8));
+    return false;
+  });
+  return { ...fresh, items, auditLogs: [...(fresh.auditLogs || []), ...pendingLogs] };
+}
+
+function fixRawItem(it) {
+  return {
+    ...it,
+    id: it.id,
+    sku: it.sku || '',
+    name: it.name || '',
+    barcode: it.barcode || it.sku || '',
+    baseUnit: it.baseUnit || 'Pcs',
+    units: Array.isArray(it.units) ? it.units : [],
+    sysQty: it.sysQty === null || it.sysQty === undefined ? null : Number(it.sysQty),
+    physQty: it.physQty === null || it.physQty === undefined ? null : Number(it.physQty),
+    inputQty: it.inputQty === null || it.inputQty === undefined ? null : Number(it.inputQty),
+    inputUnit: it.inputUnit || '',
+    status: [STATUS.PENDING, STATUS.COUNTED, STATUS.VARIANCE, STATUS.VERIFIED].includes(it.status) ? it.status : STATUS.PENDING,
+    subWarehouse: it.subWarehouse || '',
+    area: it.area || '',
+    note: it.note || '',
+    isFoundItem: it.isFoundItem === true,
+    sessionCode: it.sessionCode || it.sessionId || '',
+    verifiedNote: it.verifiedNote || '',
+    verifiedBy: it.verifiedBy || null,
+    countedAt: it.countedAt || null,
+    verifiedAt: it.verifiedAt || null,
+    isSynced: it.isSynced !== false,
+  };
+}
+
+function mergeUser(u) {
+  if (!u) return ctx.user;
+  const full = ctx.state.users.find((x) => x.id === u.id);
+  return { ...(full || {}), ...u, pinHash: u.pinHash || full?.pinHash || null };
+}
+
+async function onAuthenticated(payload, { skipPrefsPersist = false } = {}) {
+  ctx.state = normalizeState(emptyState());
+  applyStatePayload(payload);
+  ctx.ui.hiddenIds = new Set();
+
+  const prefs = loadPrefsFor(ctx.user);
+  const availableSessions = sessionsForWarehouse(ctx.state.sessions, ctx.user.warehouseCode);
+  const wanted = prefs?.sessionCode && ctx.state.sessions[prefs.sessionCode] && ctx.state.sessions[prefs.sessionCode].warehouseCode === ctx.user.warehouseCode
+    ? prefs.sessionCode
+    : null;
+  const def = defaultSessionForUser(ctx.state.sessions, ctx.user);
+  ctx.ui.sessionCode = wanted || def?.code || sessionCodeFor(ctx.user.warehouseCode);
+  ctx.ui.subWarehouse = 'ALL';
+  ctx.ui.areas = [];
+  ctx.ui.filter = prefs?.filter === 'PENDING' ? 'PENDING' : 'ALL';
+  ctx.ui.view = 'FORM_SO';
+
+  if (availableSessions.length === 0) {
+    // Belum ada sesi untuk gudang ini → tawarkan buat sesi otomatis
+    await ensureSessionExists();
+  }
+  if (!skipPrefsPersist) savePrefPrefs();
+
+  showMainApp();
+  subscribeBackend();
+}
+
+async function ensureSessionExists() {
+  if (!ctx.user) return;
+  const list = sessionsForWarehouse(ctx.state.sessions, ctx.user.warehouseCode);
+  if (list.length > 0) {
+    if (!ctx.state.sessions[ctx.ui.sessionCode]) ctx.ui.sessionCode = list[0].code;
+    return;
+  }
+  const code = sessionCodeFor(ctx.user.warehouseCode);
+  try {
+    const res = await ctx.backend.createSession(ctx.token, ctx.user.warehouseCode, code, '');
+    if (res) {
+      ctx.state.sessions[res.code] = {
+        id: res.id || res.code, code: res.code, warehouseCode: res.warehouseCode, status: res.status || 'OPEN',
+        note: res.note || '', createdAt: res.createdAt || new Date().toISOString(), closedAt: null, closedBy: null,
+        items: [], auditLogs: [],
+      };
+      ctx.ui.sessionCode = res.code;
+    }
+  } catch (err) {
+    showToast(String(err?.message || 'Gagal membuat sesi'), { tone: 'error' });
+  }
+}
+
+let unsubState = null;
+let unsubSession = null;
+let unsubStatus = null;
+
+function subscribeBackend() {
+  if (unsubState) { unsubState(); unsubState = null; }
+  if (unsubSession) { unsubSession(); unsubSession = null; }
+  if (unsubStatus) { unsubStatus(); unsubStatus = null; }
+  if (ctx.backend.kind === 'cloud') {
+    unsubState = ctx.backend.subscribeState((patch) => onCloudPatch(patch));
+    unsubSession = ctx.backend.subscribeSession((user) => {
+      if (!user) {
+        showToast('Sesi berakhir. Silakan login ulang.', { tone: 'error' });
+        ctx.pendingLogin = null;
+        ctx.authUsers = ctx.state.users;
+        showAuth('login');
+      }
+    });
+    unsubStatus = ctx.backend.subscribeStatus((status) => {
+      ctx.sync.online = status.online !== false;
+      ctx.sync.message = status.message || '';
+      renderSyncBadge();
+    });
+    ctx.backend.queue?.onChange?.(() => {
+      ctx.sync.pending = ctx.backend.pendingCount();
+      renderSyncBadge();
+    });
+    ctx.sync.pending = ctx.backend.pendingCount();
+  } else {
+    unsubState = ctx.backend.subscribeState?.((patch) => onCloudPatch(patch));
+  }
+  renderSyncBadge();
+}
+
+/** Patch dari backend cloud: update bagian yang berubah tanpa menutup modal. */
+function onCloudPatch(patch) {
+  if (!patch) return;
+  if (patch.changedSessions) {
+    for (const [code, sess] of Object.entries(patch.changedSessions)) {
+      ctx.state.sessions[code] = mergeSessionFresh(ctx.state.sessions[code], sess);
+    }
+  }
+  if (patch.full && patch.sessions) {
+    for (const [code, fresh] of Object.entries(patch.sessions)) {
+      ctx.state.sessions[code] = mergeSessionFresh(ctx.state.sessions[code], fresh);
+    }
+    for (const code of Object.keys(ctx.state.sessions)) {
+      if (!patch.sessions[code]) delete ctx.state.sessions[code];
+    }
+    if (patch.warehouses) {
+      ctx.state.warehouses = patch.warehouses.map((w) => ({
+        code: w.code, name: w.name || w.code,
+        subWarehouses: (w.subWarehouses || []).map((s) => ({ id: s.id, name: s.name })),
+        areas: (w.areas || []).map((a) => ({ id: a.id, code: a.code, subWarehouseId: a.subWarehouseId || null })),
+      }));
+    }
+    if (patch.users) {
+      ctx.state.users = patch.users.map((u) => ({
+        id: u.id, name: u.name || 'User', role: u.role || ROLE.COUNTER, warehouseCode: u.warehouseCode || '',
+        mustChangePin: u.mustChangePin === true, active: u.active !== false, pinHash: u.pinHash || null,
+      }));
+    }
+    if (patch.rolePermissions) ctx.state.rolePermissions = normalizeState({ ...ctx.state, rolePermissions: patch.rolePermissions }).rolePermissions;
+    if (patch.driveUrl !== undefined) ctx.state.driveUrl = patch.driveUrl || '';
+    if (patch.user) ctx.user = mergeUser(patch.user);
+    ctx.sync.online = true;
+  }
+  if (patch.users && !patch.full) ctx.state.users = patch.users;
+  if (patch.warehouses && !patch.full) {
+    ctx.state.warehouses = patch.warehouses.map((w) => ({
+      code: w.code, name: w.name || w.code,
+      subWarehouses: (w.subWarehouses || []).map((s) => ({ id: s.id, name: s.name })),
+      areas: (w.areas || []).map((a) => ({ id: a.id, code: a.code, subWarehouseId: a.subWarehouseId || null })),
+    }));
+  }
+  renderAll();
+}
+
+/* ======================================================================
+ * RENDER UTAMA
+ * ==================================================================== */
+function showMainApp() {
+  qs('#authScreen').classList.add('hidden');
+  const main = qs('#mainApp');
+  main.style.display = '';
+  main.classList.remove('hidden');
+  main.classList.add('flex');
+  qs('#bootScreen').style.display = 'none';
+  renderAll();
+}
+
+function perms() {
+  const role = ctx.user?.role || ROLE.COUNTER;
+  const defaults = ROLE_PERMISSIONS[role] || ROLE_PERMISSIONS.COUNTER;
+  const stored = ctx.state.rolePermissions?.[role] || {};
+  return { ...defaults, ...stored };
+}
+
+function currentSession() {
+  return ctx.state.sessions[ctx.ui.sessionCode] || null;
+}
+
+function warehouse() {
+  return ctx.state.warehouses.find((w) => w.code === ctx.user?.warehouseCode) || ctx.state.warehouses[0] || null;
+}
+
+function renderAll() {
+  if (!ctx.user) return;
+  renderHeader();
+  renderSyncBadge();
+  renderDashboard();
+  renderFormControls();
+  renderItemList();
+  renderVariantList();
+  renderNav();
+  refreshIcons(document);
+}
+
+function renderHeader() {
+  const p = perms();
+  const wh = ctx.state.warehouses.find((w) => w.code === ctx.user.warehouseCode);
+  qs('#headerUserInfo').textContent = `${ctx.user.name} • ${ROLE_LABEL[ctx.user.role] || ctx.user.role} • ${wh ? `${wh.code} — ${wh.name}` : ctx.user.warehouseCode}`;
+  qs('#btnOpenAdmin').hidden = !p.settings;
+  qs('#mview-VARIANT').hidden = !p.variant;
+  qs('#nav-VARIANT').hidden = !p.variant;
+
+  const sessList = sessionsForWarehouse(ctx.state.sessions, ctx.user.warehouseCode);
+  const sel = qs('#sessionSelect');
+  setChildren(sel, sessList.map((s) => h('option', { value: s.code, selected: s.code === ctx.ui.sessionCode },
+    `${s.code} • ${SESSION_STATUS_LABEL[s.status] || s.status}`)));
+  if (!sessList.some((s) => s.code === ctx.ui.sessionCode) && sessList[0]) {
+    ctx.ui.sessionCode = sessList[0].code;
+    sel.value = sessList[0].code;
+  }
+
+  const session = currentSession();
+  const variantCount = session ? session.items.filter((i) => i.status === STATUS.VARIANCE).length : 0;
+  qs('#variantBadgeCount').textContent = String(variantCount);
+  qs('#variantBadgeCount').classList.toggle('hidden', !p.variant);
+
+  const btnStatus = qs('#btnSessionStatus');
+  btnStatus.hidden = !p.canManageSessions;
+  if (session) {
+    btnStatus.textContent = session.status === 'OPEN' ? 'Kunci' : 'Buka';
+    btnStatus.title = session.status === 'OPEN' ? 'Kunci sesi (tidak bisa diubah)' : 'Buka kembali sesi';
+  }
+  qs('#btnNewSession').hidden = false;
+  for (const view of ['DASHBOARD', 'FORM_SO', 'VARIANT']) {
+    const btn = qs(`#mview-${view}`);
+    if (!btn) continue;
+    btn.className = 'py-2 px-1 rounded-lg transition flex items-center justify-center gap-1 whitespace-nowrap ' +
+      (view === ctx.ui.view ? 'bg-white text-blue-700' : 'text-blue-100 hover:bg-white/10');
+  }
+  qs('#fabAddManual').hidden = ctx.ui.view !== 'FORM_SO' || !session || session.status !== 'OPEN';
+}
+
+function renderSyncBadge() {
+  const el = qs('#syncStatusBadge');
+  const banner = qs('#syncBanner');
+  if (!el) return;
+  const kind = ctx.backend.kind;
+  const pending = ctx.sync.pending || 0;
+  let dot = 'bg-emerald-400';
+  let label = 'Lokal';
+  let bannerText = '';
+  let bannerTone = 'amber';
+
+  if (kind === 'cloud' || kind === 'authonly') {
+    if (!ctx.sync.online) { dot = 'bg-amber-400'; label = pending ? `Offline • ${pending} antrean` : 'Offline'; bannerText = 'Anda sedang offline. Perubahan disimpan di perangkat dan dikirim otomatis saat koneksi kembali.'; }
+    else if (pending > 0) { dot = 'bg-amber-400'; label = `Mengirim… ${pending}`; bannerText = `${pending} perubahan menunggu dikirim ke server.`; }
+    else { dot = 'bg-emerald-400'; label = 'Tersinkron'; }
+    if (kind === 'authonly') {
+      label = 'Data Lokal';
+      if (!bannerText) bannerText = 'Database Supabase belum dimigrasi ke skema v2. Data operasional tersimpan lokal di perangkat ini.';
+    }
+  } else if (ctx.backendInfo?.demo) {
+    label = 'Demo';
+    bannerText = 'Mode demo: data contoh tersimpan lokal. Jangan masukkan data produksi.';
+    bannerTone = 'blue';
+  } else {
+    label = 'Lokal';
+  }
+
+  while (el.firstChild) el.removeChild(el.firstChild);
+  el.appendChild(h('span', { class: `w-1.5 h-1.5 rounded-full ${dot} ${dot === 'bg-emerald-400' && kind !== 'local' ? 'animate-pulse' : ''}` }));
+  el.appendChild(document.createTextNode(' ' + label));
+
+  if (bannerText) {
+    banner.hidden = false;
+    banner.className = `text-[11px] font-semibold px-3 py-1.5 flex items-center gap-2 border-b ${
+      bannerTone === 'blue' ? 'bg-blue-50 border-blue-200 text-blue-900' : 'bg-amber-100 border-amber-200 text-amber-900'}`;
+    clear(banner);
+    banner.appendChild(icon(ctx.sync.online ? 'info' : 'wifi-off', 'w-3.5 h-3.5 shrink-0'));
+    banner.appendChild(h('span', { class: 'flex-1' }, bannerText));
+    if (pending > 0 && ctx.sync.online && typeof ctx.backend.flushQueue === 'function') {
+      banner.appendChild(h('button', { type: 'button', class: 'font-bold underline shrink-0', onclick: () => ctx.backend.flushQueue() }, 'Kirim sekarang'));
+    }
+  } else {
+    banner.hidden = true;
+  }
+}
+
+function renderDashboard() {
+  const session = currentSession();
+  if (!session) return;
+  const items = session.items || [];
+  const total = items.length;
+  const pending = items.filter((i) => i.status === STATUS.PENDING).length;
+  const variance = items.filter((i) => i.status === STATUS.VARIANCE).length;
+  const counted = items.filter((i) => i.status === STATUS.COUNTED).length;
+  const verified = items.filter((i) => i.status === STATUS.VERIFIED).length;
+  const done = total - pending;
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  const pctVerified = total > 0 ? Math.round((verified / total) * 100) : 0;
+
+  qs('#dashSessionLabel').textContent = `${session.code} • ${SESSION_STATUS_LABEL[session.status] || session.status}`;
+  qs('#dashProgressBar').style.width = `${pct}%`;
+  qs('#dashProgressBarOuter').setAttribute('aria-valuenow', String(pct));
+  qs('#dashProgressText').textContent = `${done} / ${total} barang sudah dihitung (${pct}%)`;
+  qs('#dashVerifyText').textContent = `Sudah dihitung: ${counted} • Selisih: ${variance} • Terverifikasi: ${verified} (${pctVerified}%)`;
+  qs('#statTotal').textContent = String(total);
+  qs('#statPending').textContent = String(pending);
+  qs('#statVariant').textContent = String(variance);
+  qs('#statVerified').textContent = String(verified);
+}
+
+function renderFormControls() {
+  const wh = warehouse();
+  const areaText = (ctx.ui.subWarehouse === 'ALL' ? 'Semua Sub Gudang' : ctx.ui.subWarehouse) +
+    ' • ' + (ctx.ui.areas.length === 0 ? 'Semua Area' : ctx.ui.areas.join(', '));
+  qs('#activeAreaLabel').textContent = areaText;
+  const sel = qs('#mobileItemDropdown');
+  const items = filteredItems();
+  setChildren(sel, [
+    h('option', { value: '' }, `-- Pilih Nama Barang (${items.length}) --`),
+    ...items.map((i) => h('option', { value: i.id }, `${i.name} — ${i.area || 'Tanpa area'}`)),
+  ]);
+  sel.value = '';
+  const session = currentSession();
+  const editable = session && session.status === 'OPEN';
+  qs('#btnScanForm').disabled = false;
+  qs('#fabAddManual').hidden = ctx.ui.view !== 'FORM_SO' || !editable;
+  if (wh) qs('#btnOpenArea').hidden = false;
+}
+
+function matchesArea(item) {
+  if (ctx.ui.areas.length === 0) return true;
+  const wh = warehouse();
+  const codes = ctx.ui.areas.map((name) => {
+    const a = wh?.areas.find((x) => x.code === name);
+    return a ? a.id : null;
+  }).filter(Boolean);
+  const byId = item.areaId && codes.includes(item.areaId);
+  const byCode = item.area && ctx.ui.areas.includes(item.area);
+  return Boolean(byId || byCode);
+}
+
+function matchesSub(item) {
+  if (ctx.ui.subWarehouse === 'ALL') return true;
+  const wh = warehouse();
+  const sub = wh?.subWarehouses.find((s) => s.name === ctx.ui.subWarehouse);
+  return (sub && item.subWarehouseId === sub.id) || item.subWarehouse === ctx.ui.subWarehouse;
+}
+
+function filteredItems() {
+  const session = currentSession();
+  if (!session) return [];
+  const q = (ctx.ui.search || '').trim().toLowerCase();
+  return (session.items || []).filter((item) => {
+    if (!matchesSub(item)) return false;
+    if (!matchesArea(item)) return false;
+    if (ctx.ui.hiddenIds.has(item.id)) return false;
+    if (ctx.ui.filter === 'PENDING' && item.status !== STATUS.PENDING) return false;
+    if (q) {
+      const hay = `${item.name} ${item.sku} ${item.barcode} ${item.area} ${item.subWarehouse}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function displayStatus(item) {
+  const p = perms();
+  if (p.canSeeSystemQty) return { status: item.status, label: STATUS_LABEL[item.status] || item.status, cls: STATUS_BADGE_CLASS[item.status] || STATUS_BADGE_CLASS[STATUS.PENDING] };
+  if (item.status === STATUS.PENDING) return { status: item.status, label: STATUS_LABEL[STATUS.PENDING], cls: STATUS_BADGE_CLASS[STATUS.PENDING] };
+  return { status: STATUS.COUNTED, label: 'Sudah Dihitung', cls: STATUS_BADGE_CLASS[STATUS.COUNTED] };
+}
+
+function renderItemList() {
+  const container = qs('#itemListContainer');
+  const items = filteredItems();
+  const session = currentSession();
+  if (!session) {
+    setChildren(container, [h('div', { class: 'bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-xs text-slate-400' }, 'Belum ada sesi.')]);
+    return;
+  }
+  if (items.length === 0) {
+    const hasAny = (session.items || []).length > 0;
+    setChildren(container, [h('div', { class: 'bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-xs text-slate-400 space-y-1' }, [
+      h('p', {}, hasAny ? 'Tidak ada barang pada filter/pencarian ini.' : 'Belum ada barang di sesi ini.'),
+      hasAny && ctx.ui.areas.length > 0 ? h('button', { type: 'button', class: 'text-blue-600 font-bold', onclick: resetFilters }, 'Reset filter area') : null,
+    ])]);
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  const limit = 200;
+  for (const item of items.slice(0, limit)) {
+    const ds = displayStatus(item);
+    const p = perms();
+    const locked = session.status !== 'OPEN';
+    frag.appendChild(h('button', {
+      type: 'button',
+      class: `w-full text-left bg-white hover:bg-blue-50/40 rounded-2xl p-3 border ${ds.status === STATUS.VARIANCE ? 'border-rose-200' : 'border-slate-200'} shadow-sm transition flex items-center justify-between gap-2 ${locked ? 'opacity-60' : ''}`,
+      'data-item-id': item.id,
+      onclick: () => openCountModal(item.id),
+    }, [
+      h('div', { class: 'min-w-0' }, [
+        h('p', { class: 'text-xs font-extrabold text-slate-800 truncate' }, item.name),
+        h('p', { class: 'text-[11px] text-slate-500 mt-0.5 truncate' },
+          `${item.subWarehouse || 'Tanpa sub'} • Area ${item.area || '—'}${item.isFoundItem ? ' • Temuan' : ''}`),
+      ]),
+      h('div', { class: 'flex items-center gap-1.5 shrink-0' }, [
+        (p.canSeeSystemQty && item.physQty !== null && item.physQty !== undefined)
+          ? h('span', { class: 'text-[10px] font-bold text-slate-500' }, formatQty(item.physQty))
+          : null,
+        h('span', { class: `text-[10px] font-bold px-2.5 py-1 rounded-full ${ds.cls}` }, ds.label),
+      ]),
+    ]));
+  }
+  if (items.length > limit) {
+    frag.appendChild(h('p', { class: 'text-center text-[11px] text-slate-400 py-2' }, `Menampilkan ${limit} dari ${items.length} barang. Persempit dengan pencarian/filter.`));
+  }
+  setChildren(container, [frag]);
+}
+
+function renderVariantList() {
+  const container = qs('#variantListContainer');
+  const session = currentSession();
+  const p = perms();
+  const items = (session?.items || []).filter((i) => i.status === STATUS.VARIANCE);
+  if (!p.variant) { setChildren(container, []); return; }
+  if (items.length === 0) {
+    setChildren(container, [h('div', { class: 'bg-white border border-dashed border-emerald-300 rounded-2xl p-6 text-center text-xs text-emerald-600 font-semibold' }, 'Semua stok sudah sesuai / terverifikasi.')]);
+    return;
+  }
+  setChildren(container, items.map((item) => h('button', {
+    type: 'button',
+    class: 'w-full text-left bg-white hover:bg-rose-50/40 rounded-2xl p-3 border border-rose-200 shadow-sm transition flex items-center justify-between gap-2',
+    onclick: () => openCountModal(item.id),
+  }, [
+    h('div', { class: 'min-w-0' }, [
+      h('p', { class: 'text-xs font-extrabold text-slate-800 truncate' }, item.name),
+      h('p', { class: 'text-[11px] text-slate-500 mt-0.5 truncate' },
+        `${item.subWarehouse || 'Tanpa sub'} • Area ${item.area || '—'} • Sistem ${formatQty(item.sysQty)} ${item.baseUnit} • Fisik ${formatQty(item.physQty)} ${item.baseUnit}`),
+    ]),
+    h('span', { class: 'shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700' },
+      `Selisih ${formatSigned(Number(item.physQty) - Number(item.sysQty))}`),
+  ])));
+}
+
+function renderNav() {
+  const map = { ALL: 'nav-ALL', PENDING: 'nav-PENDING', VARIANT: 'nav-VARIANT' };
+  for (const [key, id] of Object.entries(map)) {
+    const el = qs(`#${id}`);
+    if (!el) continue;
+    const active = (key === 'VARIANT' && ctx.ui.view === 'VARIANT') || (key !== 'VARIANT' && ctx.ui.view === 'FORM_SO' && ctx.ui.filter === key);
+    const base = 'flex flex-col items-center justify-center gap-0.5 text-[10px] py-1 rounded-lg';
+    el.className = `${base} ${active ? 'text-blue-600 font-semibold' : (key === 'BARCODE' ? '' : 'text-slate-400 font-medium')}`;
+  }
+  const bc = qs('#nav-BARCODE');
+  if (bc) bc.className = 'flex flex-col items-center justify-center gap-0.5 text-amber-600 text-[10px] font-semibold py-1 rounded-lg';
+}
+
+/* ======================================================================
+ * VIEW / FILTER
+ * ==================================================================== */
+function switchView(view) {
+  const p = perms();
+  if (view === 'VARIANT' && !p.variant) {
+    showToast('Akses Varian khusus Checker/Supervisor/Admin', { tone: 'error' });
+    return;
+  }
+  ctx.ui.view = view;
+  for (const v of ['DASHBOARD', 'FORM_SO', 'VARIANT']) {
+    qs(`#view-${v}`).classList.toggle('hidden', v !== view);
+  }
+  savePrefPrefs();
+  renderAll();
+}
+
+function setFilter(filter) {
+  if (filter === 'VARIANT') { switchView('VARIANT'); return; }
+  ctx.ui.filter = filter;
+  if (ctx.ui.view !== 'FORM_SO') switchView('FORM_SO');
+  else { savePrefPrefs(); renderAll(); }
+}
+
+function resetFilters() {
+  ctx.ui.subWarehouse = 'ALL';
+  ctx.ui.areas = [];
+  ctx.ui.search = '';
+  qs('#searchInput').value = '';
+  savePrefPrefs();
+  renderAll();
+}
+
+/* ======================================================================
+ * AREA SETUP
+ * ==================================================================== */
+const areaDraft = { subWarehouse: 'ALL', areas: [] };
+
+function openAreaSetup() {
+  const wh = warehouse();
+  if (!wh) return;
+  areaDraft.subWarehouse = ctx.ui.subWarehouse;
+  areaDraft.areas = [...ctx.ui.areas];
+  qs('#setupWarehouseDisplay').value = `${wh.code} — ${wh.name}`;
+  const subSel = qs('#setupSubWarehouse');
+  setChildren(subSel, [
+    h('option', { value: 'ALL' }, 'Semua Sub Gudang'),
+    ...wh.subWarehouses.map((s) => h('option', { value: s.name }, s.name)),
+  ]);
+  subSel.value = areaDraft.subWarehouse;
+  subSel.onchange = () => {
+    areaDraft.subWarehouse = subSel.value;
+    renderAreaChips();
+  };
+  renderAreaChips();
+  openModal('areaSetupModal');
+}
+
+function areasForSub(wh, subName) {
+  if (subName === 'ALL') return wh.areas;
+  const sub = wh.subWarehouses.find((s) => s.name === subName);
+  if (!sub) return [];
+  const linked = wh.areas.filter((a) => a.subWarehouseId === sub.id);
+  return linked.length ? linked : wh.areas.filter((a) => !a.subWarehouseId);
+}
+
+function renderAreaChips() {
+  const wh = warehouse();
+  if (!wh) return;
+  const list = areasForSub(wh, areaDraft.subWarehouse);
+  const box = qs('#setupAreaChips');
+  if (list.length === 0) {
+    setChildren(box, [h('p', { class: 'text-[11px] text-slate-400' }, 'Belum ada area terdaftar untuk sub gudang ini. Admin dapat menambahkannya di Pengaturan → List Gudang.')]);
+    return;
+  }
+  setChildren(box, list.map((area) => {
+    const active = areaDraft.areas.includes(area.code);
+    return h('button', {
+      type: 'button',
+      class: `px-3 py-1.5 rounded-xl text-xs font-bold border transition ${active ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300'}`,
+      'aria-pressed': active ? 'true' : 'false',
+      onclick: () => {
+        if (areaDraft.areas.includes(area.code)) areaDraft.areas = areaDraft.areas.filter((a) => a !== area.code);
+        else areaDraft.areas.push(area.code);
+        renderAreaChips();
+      },
+    }, area.code);
+  }));
+}
+
+function toggleAllAreas() {
+  const wh = warehouse();
+  if (!wh) return;
+  const list = areasForSub(wh, areaDraft.subWarehouse).map((a) => a.code);
+  const allSelected = list.length > 0 && list.every((c) => areaDraft.areas.includes(c));
+  areaDraft.areas = allSelected ? areaDraft.areas.filter((c) => !list.includes(c)) : Array.from(new Set([...areaDraft.areas, ...list]));
+  renderAreaChips();
+}
+
+function applyAreaSetup() {
+  ctx.ui.subWarehouse = areaDraft.subWarehouse;
+  ctx.ui.areas = areaDraft.areas.filter((code) => {
+    const wh = warehouse();
+    return wh && wh.areas.some((a) => a.code === code);
+  });
+  closeModal('areaSetupModal');
+  savePrefPrefs();
+  switchView('FORM_SO');
+}
+
+/* ======================================================================
+ * COUNT / VERIFY FLOWS
+ * ==================================================================== */
+function findItem(itemId) {
+  const session = currentSession();
+  if (!session) return null;
+  return session.items.find((i) => i.id === itemId) || null;
+}
+
+function unitAllowsDecimal(item, unit) {
+  const factor = factorForUnit(item, unit);
+  if (DECIMAL_UNITS.has(String(item.baseUnit || '').toLowerCase())) return true;
+  if (factor !== null && !Number.isInteger(factor)) return true;
+  return false;
+}
+
+function openCountModal(itemId) {
+  const session = currentSession();
+  const item = findItem(itemId);
+  if (!session || !item) return;
+  if (String(item.id).startsWith('pending-')) {
+    showToast('Barang ini masih menunggu sinkronisasi. Coba lagi sebentar.');
+    return;
+  }
+  const p = perms();
+  ctx.ui.countItemId = itemId;
+  const ds = displayStatus(item);
+
+  qs('#countModalName').textContent = item.name;
+  qs('#countModalLocation').textContent = `${item.subWarehouse || 'Tanpa sub'} • Area ${item.area || '—'}${item.isFoundItem ? ' • Temuan manual' : ''}`;
+  qs('#countModalSku').textContent = item.sku ? `SKU/Barcode: ${item.sku}` : '';
+  const st = qs('#countModalStatus');
+  st.textContent = ds.label;
+  st.className = `text-[10px] font-bold px-2 py-0.5 rounded-full ${ds.cls}`;
+
+  const sessionLocked = session.status !== 'OPEN';
+  const sysBox = qs('#countSystemInfo');
+  sysBox.classList.toggle('hidden', !p.canSeeSystemQty);
+  qs('#countSystemQty').textContent = `${formatQty(item.sysQty)} ${item.baseUnit}`;
+  const prevInfo = qs('#countPrevInfo');
+  if (p.canSeeSystemQty && item.physQty !== null && item.physQty !== undefined) {
+    prevInfo.classList.remove('hidden');
+    qs('#countPrevQty').textContent = item.inputQty !== null && item.inputQty !== undefined
+      ? `${formatQty(item.inputQty)} ${item.inputUnit || item.baseUnit} (= ${formatQty(item.physQty)} ${item.baseUnit})`
+      : `${formatQty(item.physQty)} ${item.baseUnit}`;
+  } else {
+    prevInfo.classList.add('hidden');
+  }
+  const verifyInfo = qs('#countVerifyInfo');
+  if (item.status === STATUS.VERIFIED) {
+    verifyInfo.classList.remove('hidden');
+    verifyInfo.textContent = `Terverifikasi ${item.verifiedAt ? formatDateTime(item.verifiedAt) : ''}${item.verifiedNote ? ` — ${item.verifiedNote}` : ''}. Menyimpan hitungan baru akan membatalkan verifikasi (tercatat di audit log).`;
+  } else {
+    verifyInfo.classList.add('hidden');
+  }
+
+  // Satuan: hanya dari daftar konversi item (jika ada)
+  const options = getUnitOptions(item);
+  const unitSel = qs('#countUnitSelect');
+  setChildren(unitSel, options.map((o) => h('option', { value: o.unit },
+    o.factorToBase === 1 ? `${o.unit} (dasar)` : `${o.unit} (= ${formatQty(o.factorToBase)} ${item.baseUnit})`)));
+  unitSel.value = item.inputUnit && options.some((o) => o.unit === item.inputUnit) ? item.inputUnit : options[0].unit;
+  unitSel.disabled = sessionLocked;
+
+  const input = qs('#countPhysicalInput');
+  input.value = item.inputQty !== null && item.inputQty !== undefined ? formatQty(item.inputQty) : '';
+  input.disabled = sessionLocked;
+  input.readOnly = false;
+  const note = qs('#countNoteInput');
+  note.value = item.note || '';
+  note.disabled = sessionLocked;
+  qs('#countError').classList.add('hidden');
+
+  const btnSave = qs('#btnSaveCount');
+  btnSave.disabled = sessionLocked;
+  btnSave.textContent = sessionLocked ? `Sesi ${SESSION_STATUS_LABEL[session.status] || session.status}` : 'Simpan Hitungan';
+
+  const btnVerify = qs('#btnVerifyVariant');
+  btnVerify.hidden = !(p.canVerify && item.status === STATUS.VARIANCE && !sessionLocked);
+
+  updateConvertHint(item);
+  openModal('countModal', { focusEl: sessionLocked ? null : '#countPhysicalInput' });
+}
+
+function updateConvertHint(item) {
+  const hint = qs('#countConvertHint');
+  const raw = qs('#countPhysicalInput').value;
+  const unit = qs('#countUnitSelect').value;
+  const factor = factorForUnit(item, unit);
+  if (!raw || factor === null || factor === 1) { hint.classList.add('hidden'); return; }
+  const parsed = parseQty(raw.replace('.', ','), { allowDecimals: true });
+  if (!parsed.ok) { hint.classList.add('hidden'); return; }
+  const base = Math.round(parsed.value * factor * 10000) / 10000;
+  hint.textContent = `${formatQty(parsed.value)} ${unit} = ${formatQty(base)} ${item.baseUnit}${perms().canSeeSystemQty ? ` (Sistem: ${formatQty(item.sysQty)} ${item.baseUnit})` : ''}`;
+  hint.classList.remove('hidden');
+}
+
+function showCountError(msg) {
+  const el = qs('#countError');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+function readCountForm() {
+  const item = findItem(ctx.ui.countItemId);
+  if (!item) return { ok: false, message: 'Barang tidak ditemukan.' };
+  const unit = qs('#countUnitSelect').value;
+  const raw = qs('#countPhysicalInput').value;
+  const allowDecimals = unitAllowsDecimal(item, unit);
+  const parsed = parseQty(raw, { allowDecimals });
+  if (!parsed.ok) return { ok: false, message: parsed.message };
+  const conv = toBaseQty(item, parsed.value, unit);
+  if (!conv.ok) return { ok: false, message: conv.message };
+  return { ok: true, item, qty: parsed.value, unit, baseQty: conv.baseQty };
+}
+
+async function submitCount() {
+  const session = currentSession();
+  const p = perms();
+  if (!session || session.status !== 'OPEN') { showCountError('Sesi sudah ditutup/terkunci.'); return; }
+  const form = readCountForm();
+  if (!form.ok) { showCountError(form.message); return; }
+  const item = form.item;
+  const note = qs('#countNoteInput').value.trim();
+
+  const applied = applyCount(item, { physQty: form.qty, unit: form.unit, note }, {
+    canSeeSystemQty: p.canSeeSystemQty,
+    sessionLocked: session.status !== 'OPEN',
+  });
+  if (!applied.ok) { showCountError(applied.message); return; }
+
+  const nextItem = { ...applied.item, inputQty: form.qty, inputUnit: form.unit, physQty: form.baseQty, isSynced: false };
+  if (!p.canSeeSystemQty) nextItem.status = STATUS.COUNTED;
+  const log = {
+    id: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    sessionId: session.code,
+    time: new Date().toISOString(),
+    userId: ctx.user.id,
+    user: ctx.user.name,
+    role: ctx.user.role,
+    action: 'COUNT',
+    itemId: item.id,
+    itemName: item.name,
+    detail: applied.log.detail,
+    oldQty: item.physQty,
+    newQty: form.baseQty,
+    unit: item.baseUnit,
+    statusBefore: p.canSeeSystemQty ? item.status : null,
+    statusAfter: p.canSeeSystemQty ? nextItem.status : null,
+    isSynced: false,
+  };
+
+  try {
+    if (ctx.backend.kind === 'cloud') {
+      const { opId } = ctx.backend.saveCount(ctx.token, item.id, form.qty, form.unit, note);
+      log.id = `pending-${opId}`;
+      replaceItem(session, item.id, nextItem);
+      session.auditLogs.push(log);
+      closeModal('countModal');
+      showToast('Tersimpan di perangkat — menunggu sinkronisasi');
+      savePrefPrefs();
+      renderAll();
+    } else {
+      const res = await ctx.backend.saveCount(ctx.token, item.id, form.qty, form.unit, note);
+      replaceItem(session, item.id, { ...nextItem, ...res.item, isSynced: true });
+      session.auditLogs.push({ ...res.log, isSynced: true });
+      closeModal('countModal');
+      showToast(p.canSeeSystemQty ? `Tersimpan (${STATUS_LABEL[res.item.status] || res.item.status})` : 'Tersimpan — menunggu verifikasi', { tone: 'success' });
+      renderAll();
+    }
+  } catch (err) {
+    showCountError(String(err?.message || 'Gagal menyimpan hitungan.'));
+  }
+}
+
+function replaceItem(session, itemId, next) {
+  const idx = session.items.findIndex((i) => i.id === itemId);
+  if (idx >= 0) session.items[idx] = { ...session.items[idx], ...next };
+}
+
+function openVerifyModal() {
+  const item = findItem(ctx.ui.countItemId);
+  if (!item) return;
+  const p = perms();
+  if (!p.canVerify) { showToast('Hanya Checker/Supervisor/Admin yang dapat memverifikasi.', { tone: 'error' }); return; }
+  if (item.status !== STATUS.VARIANCE) { showToast('Hanya barang Selisih yang dapat diverifikasi.', { tone: 'error' }); return; }
+  ctx.ui.verifyItemId = item.id;
+  qs('#verifyItemName').textContent = `${item.name} — ${item.subWarehouse || 'Tanpa sub'} • Area ${item.area || '—'}`;
+  qs('#verifySysQty').textContent = `${formatQty(item.sysQty)} ${item.baseUnit}`;
+  qs('#verifyPhysQty').textContent = `${formatQty(item.physQty)} ${item.baseUnit}`;
+  const diff = Number(item.physQty) - Number(item.sysQty);
+  qs('#verifyDiff').textContent = `${formatSigned(diff)} ${item.baseUnit}`;
+  qs('#verifyReasonInput').value = '';
+  openModal('verifyModal', { focusEl: '#verifyReasonInput' });
+}
+
+async function confirmVerify() {
+  const session = currentSession();
+  const item = findItem(ctx.ui.verifyItemId || ctx.ui.countItemId);
+  const p = perms();
+  if (!session || !item) return;
+  const reason = qs('#verifyReasonInput').value.trim();
+  const applied = applyVerify(item, { reason, canVerify: canVerifyRole(p), sessionLocked: session.status !== 'OPEN' });
+  if (!applied.ok) { showToast(applied.message, { tone: 'error' }); return; }
+
+  try {
+    if (ctx.backend.kind === 'cloud') {
+      const { opId } = ctx.backend.verifyItem(ctx.token, item.id, reason);
+      replaceItem(session, item.id, { ...applied.item, isSynced: false });
+      session.auditLogs.push({
+        id: `pending-${opId}`, sessionId: session.code, time: new Date().toISOString(),
+        userId: ctx.user.id, user: ctx.user.name, role: ctx.user.role, action: 'VERIFY',
+        itemId: item.id, itemName: item.name, detail: applied.log.detail,
+        oldQty: item.physQty, newQty: item.physQty, unit: item.baseUnit,
+        statusBefore: STATUS.VARIANCE, statusAfter: STATUS.VERIFIED, isSynced: false,
+      });
+      closeModal('verifyModal');
+      closeModal('countModal');
+      showToast('Verifikasi tersimpan di perangkat — menunggu sinkronisasi');
+      renderAll();
+    } else {
+      const res = await ctx.backend.verifyItem(ctx.token, item.id, reason);
+      replaceItem(session, item.id, { ...applied.item, ...res.item, isSynced: true });
+      session.auditLogs.push({ ...res.log, isSynced: true });
+      closeModal('verifyModal');
+      closeModal('countModal');
+      showToast('Barang berhasil diverifikasi', { tone: 'success' });
+      renderAll();
+    }
+  } catch (err) {
+    showToast(String(err?.message || 'Gagal verifikasi'), { tone: 'error' });
+  }
+}
+
+/* ======================================================================
+ * TAMBAH BARANG TEMUAN
+ * ==================================================================== */
+function openAddManual() {
+  const session = currentSession();
+  if (!session || session.status !== 'OPEN') { showToast('Sesi terkunci/ditutup.', { tone: 'error' }); return; }
+  const wh = warehouse();
+  qs('#manualName').value = '';
+  qs('#manualQty').value = '';
+  qs('#manualNote').value = '';
+  qs('#manualUnit').value = 'Pcs';
+  qs('#manualError').classList.add('hidden');
+  const areaSel = qs('#manualArea');
+  const options = ctx.ui.areas.length
+    ? wh.areas.filter((a) => ctx.ui.areas.includes(a.code))
+    : wh.areas;
+  setChildren(areaSel, [
+    h('option', { value: '' }, '-- Pilih Area --'),
+    ...options.map((a) => h('option', { value: a.id }, `${a.code}${a.subWarehouseId ? ` (${(wh.subWarehouses.find((s) => s.id === a.subWarehouseId) || {}).name || ''})` : ''}`)),
+  ]);
+  if (options.length === 1) areaSel.value = options[0].id;
+  openModal('addManualModal', { focusEl: '#manualName' });
+}
+
+function showManualError(msg) {
+  const el = qs('#manualError');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+async function saveManualItem() {
+  const session = currentSession();
+  if (!session) return;
+  const name = qs('#manualName').value.trim();
+  if (!name) { showManualError('Nama barang wajib diisi.'); return; }
+  const wh = warehouse();
+  const areaId = qs('#manualArea').value || null;
+  const area = wh.areas.find((a) => a.id === areaId) || null;
+  const baseUnit = (qs('#manualUnit').value.trim() || 'Pcs').slice(0, 20);
+  const qtyRaw = qs('#manualQty').value.trim();
+  let qty = null;
+  if (qtyRaw) {
+    const parsed = parseQty(qtyRaw, { allowDecimals: DECIMAL_UNITS.has(baseUnit.toLowerCase()) });
+    if (!parsed.ok) { showManualError(parsed.message); return; }
+    qty = parsed.value;
+  }
+  const note = qs('#manualNote').value.trim();
+  const payload = {
+    name, baseUnit, inputQty: qty, inputUnit: baseUnit, note,
+    areaId, subWarehouseId: area?.subWarehouseId || null,
+  };
+  try {
+    if (ctx.backend.kind === 'cloud') {
+      const { opId } = ctx.backend.addFoundItem(ctx.token, session.code, payload);
+      const tempId = `pending-${opId}`;
+      const status = qty === null ? STATUS.PENDING : (qty === 0 ? STATUS.COUNTED : STATUS.VARIANCE);
+      session.items.push({
+        ...payload,
+        id: tempId, sku: 'MENUNGGU…', barcode: '', sessionCode: session.code,
+        subWarehouse: (wh.subWarehouses.find((s) => s.id === payload.subWarehouseId) || {}).name || '',
+        area: area?.code || '', units: [], sysQty: 0, physQty: qty, inputQty: qty, inputUnit: baseUnit,
+        status, isFoundItem: true, countedAt: qty === null ? null : new Date().toISOString(),
+        verifiedAt: null, verifiedBy: null, verifiedNote: '', isSynced: false,
+      });
+      session.auditLogs.push({
+        id: `pending-${opId}`, sessionId: session.code, time: new Date().toISOString(), userId: ctx.user.id,
+        user: ctx.user.name, role: ctx.user.role, action: 'ADD_FOUND', itemId: tempId, itemName: name,
+        detail: 'Barang temuan ditambahkan', oldQty: null, newQty: qty, unit: baseUnit,
+        statusBefore: null, statusAfter: status, isSynced: false,
+      });
+      closeModal('addManualModal');
+      showToast('Barang temuan disimpan di perangkat — menunggu sinkronisasi');
+      renderAll();
+      return;
+    }
+    const res = await ctx.backend.addFoundItem(ctx.token, session.code, payload);
+    session.items.push({ ...res.item, isSynced: true });
+    session.auditLogs.push({ ...res.log, isSynced: true });
+    closeModal('addManualModal');
+    showToast('Barang temuan ditambahkan', { tone: 'success' });
+    renderAll();
+  } catch (err) {
+    showManualError(String(err?.message || 'Gagal menyimpan barang temuan.'));
+  }
+}
+
+/* ======================================================================
+ * BARCODE SCANNER
+ * ==================================================================== */
+function openScanModal() {
+  qs('#manualBarcodeInput').value = '';
+  qs('#scanError').classList.add('hidden');
+  setChildren(qs('#scanResults'), []);
+  openModal('scanModal', { focusEl: '#manualBarcodeInput' });
+}
+
+function stopBarcodeCamera() {
+  ctx.scan.running = false;
+  if (ctx.scan.raf) { cancelAnimationFrame(ctx.scan.raf); ctx.scan.raf = null; }
+  if (ctx.scan.stream) {
+    ctx.scan.stream.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } });
+    ctx.scan.stream = null;
+  }
+  const video = qs('#barcodeVideo');
+  if (video) {
+    try { video.pause(); } catch { /* ignore */ }
+    video.srcObject = null;
+    video.classList.add('hidden');
+  }
+  qs('#barcodePlaceholder').classList.remove('hidden');
+}
+
+function showScanError(msg) {
+  const el = qs('#scanError');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+async function startBarcodeCamera() {
+  stopBarcodeCamera(); // cegah kebocoran kamera bila ditekan dua kali
+  showScanError('');
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showScanError('Browser ini tidak mendukung akses kamera. Gunakan input manual di bawah.');
+    return;
+  }
+  if (!('BarcodeDetector' in window)) {
+    showScanError('Auto-scan barcode tidak didukung browser ini (mis. Safari/iOS). Ketik kode secara manual di bawah.');
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } }, audio: false,
+    });
+    ctx.scan.stream = stream;
+    const video = qs('#barcodeVideo');
+    video.srcObject = stream;
+    video.muted = true;
+    video.setAttribute('playsinline', '');
+    await video.play();
+    video.classList.remove('hidden');
+    qs('#barcodePlaceholder').classList.add('hidden');
+
+    if (!('BarcodeDetector' in window)) return;
+    let detector;
+    try {
+      detector = new BarcodeDetector({ formats: ['code_128', 'ean_13', 'ean_8', 'code_39', 'qr_code'] });
+    } catch {
+      showScanError('Format barcode tidak didukung. Gunakan input manual.');
+      return;
+    }
+    ctx.scan.detector = detector;
+    ctx.scan.running = true;
+    let busy = false;
+    const tick = async () => {
+      if (!ctx.scan.running || !ctx.scan.stream) return;
+      if (!busy && video.readyState >= 2) {
+        busy = true;
+        try {
+          const codes = await detector.detect(video);
+          if (codes && codes.length > 0) {
+            const value = codes[0].rawValue;
+            const now = Date.now();
+            if (value && (value !== ctx.scan.lastCode || now - ctx.scan.lastAt > 2500)) {
+              ctx.scan.lastCode = value;
+              ctx.scan.lastAt = now;
+              qs('#manualBarcodeInput').value = value;
+              submitBarcode();
+            }
+          }
+        } catch { /* frame tidak terbaca: abaikan */ } finally { busy = false; }
+      }
+      ctx.scan.raf = requestAnimationFrame(tick);
+    };
+    ctx.scan.raf = requestAnimationFrame(tick);
+  } catch (err) {
+    const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+    showScanError(denied
+      ? 'Izin kamera ditolak. Izinkan kamera di pengaturan browser atau gunakan input manual.'
+      : 'Gagal membuka kamera. Pastikan koneksi HTTPS dan gunakan input manual bila perlu.');
+  }
+}
+
+function closeScanAndCamera() {
+  stopBarcodeCamera();
+  closeModal('scanModal');
+}
+
+function findBarcodeCandidates(query) {
+  const session = currentSession();
+  if (!session) return [];
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const items = session.items || [];
+  const exact = items.filter((i) => (i.sku || '').toLowerCase() === q || (i.barcode || '').toLowerCase() === q);
+  if (exact.length) return exact;
+  const starts = items.filter((i) => (i.name || '').toLowerCase().startsWith(q) || (i.sku || '').toLowerCase().startsWith(q));
+  if (starts.length) return starts;
+  if (q.length < 3) return [];
+  return items.filter((i) => (i.name || '').toLowerCase().includes(q));
+}
+
+function submitBarcode() {
+  const raw = qs('#manualBarcodeInput').value.trim();
+  if (!raw) return;
+  const candidates = findBarcodeCandidates(raw);
+  const box = qs('#scanResults');
+  if (candidates.length === 0) {
+    setChildren(box, [h('p', { class: 'text-[11px] text-rose-600 font-semibold' }, `Barang "${raw}" tidak ditemukan di sesi ini.`)]);
+    return;
+  }
+  if (candidates.length === 1) {
+    closeScanAndCamera();
+    openCountModal(candidates[0].id);
+    return;
+  }
+  setChildren(box, [
+    h('p', { class: 'text-[10px] font-bold text-slate-500' }, `${candidates.length} barang cocok — pilih:`),
+    ...candidates.slice(0, 8).map((c) => h('button', {
+      type: 'button',
+      class: 'w-full text-left text-xs font-semibold bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-lg px-3 py-2 truncate',
+      onclick: () => { closeScanAndCamera(); openCountModal(c.id); },
+    }, `${c.name} — ${c.area || 'Tanpa area'}`)),
+  ]);
+}
+
+/* ======================================================================
+ * EXPORT
+ * ==================================================================== */
+function doExport(format = 'csv') {
+  const session = currentSession();
+  if (!session) { showToast('Tidak ada sesi aktif.', { tone: 'error' }); return; }
+  const p = perms();
+  const includeSystemQty = Boolean(p.canExportSystemQty);
+  if (!includeSystemQty) showToast('Mode blind count: kolom stok sistem tidak disertakan.');
+  const args = { session, includeSystemQty, generatedBy: `${ctx.user.name} (${ctx.user.role})` };
+  if (format === 'json') {
+    downloadBlob(`${safeFileName(`SO_${session.code}`)}.json`, buildJson(args), 'application/json;charset=utf-8');
+  } else {
+    downloadBlob(`${safeFileName(`SO_${session.code}`)}.csv`, `\uFEFF${buildCsv(args)}`, 'text/csv;charset=utf-8');
+  }
+  showToast('Laporan diunduh');
+}
+
+/* ======================================================================
+ * GANTI PIN
+ * ==================================================================== */
+function openChangePin() {
+  qs('#cpOldPin').value = '';
+  qs('#cpNewPin').value = '';
+  qs('#cpConfirmPin').value = '';
+  qs('#cpError').classList.add('hidden');
+  openModal('changePinModal', { focusEl: '#cpOldPin' });
+}
+
+function showPinError(msg) {
+  const el = qs('#cpError');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+async function confirmChangePin() {
+  const oldPin = qs('#cpOldPin').value.trim();
+  const newPin = qs('#cpNewPin').value.trim();
+  const confirmPin = qs('#cpConfirmPin').value.trim();
+  if (!/^\d{4,6}$/.test(oldPin)) { showPinError('PIN lama harus berupa angka.'); return; }
+  const v = validateNewPin(newPin);
+  if (!v.ok) { showPinError(v.message); return; }
+  if (newPin !== confirmPin) { showPinError('Konfirmasi PIN baru tidak sama.'); return; }
+  try {
+    await ctx.backend.changePin(ctx.token, oldPin, newPin);
+    if (ctx.user) ctx.user.mustChangePin = false;
+    closeModal('changePinModal');
+    showToast('PIN berhasil diganti', { tone: 'success' });
+  } catch (err) {
+    showPinError(String(err?.message || 'Gagal mengganti PIN.'));
+  }
+}
+
+/* ======================================================================
+ * SESI
+ * ==================================================================== */
+async function onSessionChange(code) {
+  if (!ctx.state.sessions[code]) return;
+  ctx.ui.sessionCode = code;
+  ctx.ui.hiddenIds = new Set();
+  ctx.ui.areas = [];
+  ctx.ui.subWarehouse = 'ALL';
+  savePrefPrefs();
+  renderAll();
+}
+
+async function createNewSession() {
+  if (!ctx.user) return;
+  const whCode = ctx.user.warehouseCode;
+  if ([...sessionsForWarehouse(ctx.state.sessions, whCode)].length > 0 && !window.confirm('Buat sesi baru untuk gudang ini? Sesi lama tetap tersimpan.')) {
+    return;
+  }
+  const code = nextSessionCode(ctx.state.sessions, whCode);
+  try {
+    const res = await ctx.backend.createSession(ctx.token, whCode, code, '');
+    ctx.state.sessions[res.code] = {
+      id: res.id || res.code, code: res.code, warehouseCode: res.warehouseCode, status: res.status || 'OPEN',
+      note: res.note || '', createdAt: res.createdAt || new Date().toISOString(), closedAt: null, closedBy: null,
+      items: [], auditLogs: [],
+    };
+    ctx.ui.sessionCode = res.code;
+    ctx.ui.hiddenIds = new Set();
+    savePrefPrefs();
+    showToast(`Sesi aktif: ${res.code}`);
+    renderAll();
+  } catch (err) {
+    showToast(String(err?.message || 'Gagal membuat sesi'), { tone: 'error' });
+  }
+}
+
+async function toggleSessionStatus() {
+  const session = currentSession();
+  const p = perms();
+  if (!session) return;
+  if (!p.canManageSessions) {
+    showToast('Anda tidak memiliki izin mengunci/membuka sesi.', { tone: 'error' });
+    return;
+  }
+  const next = session.status === 'OPEN' ? 'LOCKED' : 'OPEN';
+  if (next === 'LOCKED' && !window.confirm('Kunci sesi ini? Semua hitungan tidak bisa diubah sampai sesi dibuka kembali.')) return;
+  try {
+    const res = await ctx.backend.setSessionStatus(ctx.token, session.code, next);
+    session.status = res.session?.status || next;
+    session.closedAt = res.session?.closedAt || null;
+    if (res.log) session.auditLogs.push(res.log);
+    showToast(next === 'LOCKED' ? 'Sesi dikunci' : 'Sesi dibuka kembali', { tone: 'success' });
+    renderAll();
+  } catch (err) {
+    showToast(String(err?.message || 'Gagal mengubah status sesi'), { tone: 'error' });
+  }
+}
+
+/* ======================================================================
+ * PANEL ADMIN
+ * ==================================================================== */
+const ADMIN_TABS = [
+  { id: 'GUDANG', label: 'List Gudang', perm: 'settings' },
+  { id: 'ITEMS', label: 'Import Item (.xlsx)', perm: 'settings' },
+  { id: 'KONVERSI', label: 'Konversi', perm: 'settings' },
+  { id: 'USERS', label: 'Staf & PIN', perm: 'settings', role: ROLE.ADMIN },
+  { id: 'ROLES', label: 'Role Akses', perm: 'settings', role: ROLE.ADMIN },
+  { id: 'AUDIT', label: 'Audit Log', perm: 'audit' },
+  { id: 'SETTINGS', label: 'Pengaturan', perm: 'settings' },
+];
+
+function availableAdminTabs() {
+  const p = perms();
+  return ADMIN_TABS.filter((t) => p[t.perm] && (!t.role || ctx.user?.role === t.role));
+}
+
+function openAdminPanel(tab) {
+  const tabs = availableAdminTabs();
+  if (tabs.length === 0) {
+    showToast('Anda tidak memiliki akses ke panel ini.', { tone: 'error' });
+    return;
+  }
+  if (tab && tabs.some((t) => t.id === tab)) ctx.ui.adminTab = tab;
+  if (!tabs.some((t) => t.id === ctx.ui.adminTab)) ctx.ui.adminTab = tabs[0].id;
+  renderAdminTabs();
+  renderAdminContent();
+  openModal('adminModal');
+}
+
+function renderAdminTabs() {
+  setChildren(qs('#adminTabs'), availableAdminTabs().map((t) => h('button', {
+    type: 'button',
+    class: `px-3 py-1.5 rounded-lg whitespace-nowrap ${t.id === ctx.ui.adminTab ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`,
+    onclick: () => { ctx.ui.adminTab = t.id; renderAdminTabs(); renderAdminContent(); },
+  }, t.label)));
+}
+
+function renderAdminContent() {
+  const box = qs('#adminTabContent');
+  const tab = ctx.ui.adminTab;
+  if (!availableAdminTabs().some((t) => t.id === tab)) {
+    setChildren(box, [h('p', { class: 'text-xs text-slate-500' }, 'Anda tidak memiliki akses ke tab ini.')]);
+    return;
+  }
+  if (tab === 'GUDANG') return renderAdminWarehouses(box);
+  if (tab === 'ITEMS') return renderAdminImport(box);
+  if (tab === 'KONVERSI') return renderAdminConversions(box);
+  if (tab === 'USERS') return renderAdminUsers(box);
+  if (tab === 'ROLES') return renderAdminRoles(box);
+  if (tab === 'AUDIT') return renderAdminAudit(box);
+  if (tab === 'SETTINGS') return renderAdminSettings(box);
+  setChildren(box, []);
+}
+
+function adminCard(children, extraClass = '') {
+  return h('div', { class: `bg-white border border-slate-200 rounded-xl p-3 space-y-2 ${extraClass}` }, children);
+}
+
+function renderAdminWarehouses(box) {
+  const whs = ctx.state.warehouses;
+  const cards = whs.map((w) => {
+    const nameInput = h('input', { type: 'text', value: w.name, class: 'flex-1 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold', 'aria-label': `Nama gudang ${w.code}` });
+    const subs = h('input', { type: 'text', value: w.subWarehouses.map((s) => s.name).join(', '), placeholder: 'Sub A, Sub B', class: 'w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs', 'aria-label': 'Sub gudang (pisahkan koma)' });
+    const areas = h('input', {
+      type: 'text',
+      value: w.areas.map((a) => {
+        const sub = w.subWarehouses.find((s) => s.id === a.subWarehouseId);
+        return sub ? `${a.code}:${sub.name}` : a.code;
+      }).join(', '),
+      placeholder: 'A-01:Sub A, A-02:Sub A, B-01:Sub B',
+      class: 'w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs',
+      'aria-label': 'Area (pisahkan koma; opsional :sub gudang)',
+    });
+    const saveBtn = h('button', {
+      type: 'button',
+      class: 'bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg',
+      onclick: async () => {
+        const subList = subs.value.split(',').map((s) => s.trim()).filter(Boolean);
+        const areaList = areas.value.split(',').map((s) => s.trim()).filter(Boolean).map((entry) => {
+          const [code, subName] = entry.split(':').map((x) => x.trim());
+          return { code, subWarehouseName: subName || '' };
+        });
+        try {
+          await ctx.backend.adminSaveWarehouse(ctx.token, { code: w.code, name: nameInput.value.trim(), subWarehouses: subList, areas: areaList });
+          await refreshLocalFromServer();
+          showToast('Gudang disimpan', { tone: 'success' });
+          renderAdminContent();
+        } catch (err) { showToast(String(err?.message || 'Gagal menyimpan gudang'), { tone: 'error' }); }
+      },
+    }, 'Simpan');
+    return adminCard([
+      h('p', { class: 'text-xs font-extrabold text-slate-800' }, `Kode: ${w.code}`),
+      h('div', { class: 'flex gap-2 items-center' }, [h('span', { class: 'text-[10px] font-bold text-slate-500 w-16' }, 'Nama'), nameInput]),
+      h('div', {}, [h('span', { class: 'text-[10px] font-bold text-slate-500' }, 'Sub Gudang'), subs]),
+      h('div', {}, [h('span', { class: 'text-[10px] font-bold text-slate-500' }, 'Area (kode:sub)'), areas]),
+      h('div', { class: 'flex justify-end' }, [saveBtn]),
+    ]);
+  });
+
+  const newCode = h('input', { type: 'text', maxlength: '16', placeholder: 'Kode baru (mis. JKT)', class: 'border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs uppercase' });
+  const newName = h('input', { type: 'text', placeholder: 'Nama gudang baru', class: 'flex-1 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs' });
+  const addBtn = h('button', {
+    type: 'button',
+    class: 'bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg',
+    onclick: async () => {
+      try {
+        await ctx.backend.adminSaveWarehouse(ctx.token, { code: newCode.value.trim(), name: newName.value.trim(), subWarehouses: [], areas: [] });
+        await refreshLocalFromServer();
+        showToast('Gudang ditambahkan', { tone: 'success' });
+        renderAdminContent();
+      } catch (err) { showToast(String(err?.message || 'Gagal menambah gudang'), { tone: 'error' }); }
+    },
+  }, '+ Tambah Gudang');
+
+  setChildren(box, [
+    ...cards,
+    adminCard([h('p', { class: 'text-xs font-bold text-slate-700' }, 'Tambah Gudang Baru'), h('div', { class: 'flex gap-2' }, [newCode, newName]), addBtn]),
+  ]);
+}
+
+function renderAdminImport(box) {
+  const session = currentSession();
+  if (!session) { setChildren(box, [h('p', { class: 'text-xs text-slate-500' }, 'Belum ada sesi.')]); return; }
+  const fileInput = h('input', {
+    type: 'file', accept: '.xlsx,.xls,.csv',
+    class: 'block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700',
+    'aria-label': 'Pilih file spreadsheet',
+  });
+  const resultBox = h('div', { class: 'text-[11px] text-slate-600 space-y-1' });
+  resultBox.appendChild(h('p', { class: 'text-[11px] text-slate-500' },
+    'Format kolom: SKU, Nama_Barang, Qty (stok sistem), Satuan, Area, Sub Gudang, Konversi (mis. "Dus=12; Box=24"). Import menambah/memperbarui item berstatus Belum SO; item yang sudah dihitung tidak ditimpa.'));
+
+  const uploadBtn = h('button', {
+    type: 'button',
+    class: 'bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-lg',
+    onclick: async () => {
+      clear(resultBox);
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) { resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, 'Pilih file terlebih dahulu.')); return; }
+      try {
+        const rows = await parseSpreadsheetFile(file);
+        const { items, errors } = mapRowsToItems(rows);
+        if (errors.length) {
+          resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, `${errors.length} baris bermasalah:`));
+          errors.slice(0, 5).forEach((e) => resultBox.appendChild(h('p', { class: 'text-rose-600' }, `• ${e}`)));
+        }
+        if (items.length === 0) { resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, 'Tidak ada baris valid untuk diimpor.')); return; }
+        // Resolusi area/sub berdasarkan kode/nama pada gudang ini
+        const wh = warehouse();
+        const payload = items.map((it) => {
+          const area = wh?.areas.find((a) => a.code.toLowerCase() === (it.areaCode || '').toLowerCase());
+          const sub = wh?.subWarehouses.find((s) => s.name.toLowerCase() === (it.subWarehouseName || '').toLowerCase());
+          return {
+            sku: it.sku, name: it.name, barcode: it.barcode, sysQty: it.sysQty, baseUnit: it.baseUnit,
+            areaId: area?.id || null, subWarehouseId: sub?.id || null, units: it.units,
+          };
+        });
+        const res = await ctx.backend.importItems(ctx.token, session.code, payload);
+        await refreshLocalFromServer();
+        resultBox.appendChild(h('p', { class: 'text-emerald-700 font-bold' },
+          `Import selesai: ${res.inserted} ditambah, ${res.updated} diperbarui, ${res.skipped} dilewati (total ${res.total}).`));
+        renderAll();
+      } catch (err) {
+        resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, String(err?.message || 'Import gagal.')));
+      }
+    },
+  }, 'Import ke Sesi Aktif');
+
+  setChildren(box, [
+    adminCard([
+      h('p', { class: 'text-xs font-extrabold text-slate-800' }, `Import Item ke Sesi ${session.code}`),
+      h('p', { class: 'text-[11px] text-slate-500' }, `Total item di sesi ini: ${session.items.length}`),
+      fileInput,
+      resultBox,
+      uploadBtn,
+    ]),
+  ]);
+}
+
+function renderAdminConversions(box) {
+  const session = currentSession();
+  if (!session) { setChildren(box, [h('p', { class: 'text-xs text-slate-500' }, 'Belum ada sesi.')]); return; }
+  const items = session.items || [];
+  if (items.length === 0) { setChildren(box, [adminCard([h('p', { class: 'text-xs text-slate-500' }, 'Belum ada barang di sesi ini. Import item terlebih dahulu.')])]); return; }
+  const itemSel = h('select', { class: 'w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold', 'aria-label': 'Pilih barang' },
+    items.map((i) => h('option', { value: i.id }, `${i.name} — satuan dasar ${i.baseUnit}`)));
+  const rowsBox = h('div', { class: 'space-y-2' });
+  const errorBox = h('p', { class: 'hidden text-[11px] font-semibold text-rose-600' }, '');
+
+  function loadRows() {
+    const item = items.find((i) => i.id === itemSel.value);
+    if (!item) return;
+    const units = (item.units || []).map((u) => ({ ...u }));
+    const render = () => {
+      setChildren(rowsBox, [
+        ...units.map((u, idx) => {
+          const unitInput = h('input', { type: 'text', value: u.unit, placeholder: 'Satuan', class: 'flex-1 border border-slate-300 rounded-lg px-2 py-1.5 text-xs', 'aria-label': 'Nama satuan' });
+          const factorInput = h('input', { type: 'text', value: String(u.factorToBase), inputmode: 'decimal', placeholder: 'Faktor', class: 'w-24 border border-slate-300 rounded-lg px-2 py-1.5 text-xs', 'aria-label': 'Faktor ke satuan dasar' });
+          return h('div', { class: 'flex items-center gap-2' }, [
+            unitInput, h('span', { class: 'text-[10px] text-slate-500' }, `${item.baseUnit} =`), factorInput,
+            h('button', {
+              type: 'button', class: 'text-rose-600 p-1', 'aria-label': 'Hapus satuan',
+              onclick: () => { units.splice(idx, 1); render(); },
+            }, [icon('trash-2', 'w-4 h-4')]),
+          ]);
+        }),
+        h('button', {
+          type: 'button', class: 'text-[11px] font-bold text-blue-600',
+          onclick: () => { units.push({ unit: '', factorToBase: '' }); render(); },
+        }, '+ Tambah satuan konversi'),
+        h('button', {
+          type: 'button', class: 'bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-lg',
+          onclick: async () => {
+            errorBox.classList.add('hidden');
+            const clean = [];
+            for (const raw of units) {
+              const unit = String(raw.unit || '').trim();
+              const factor = Number(String(raw.factorToBase).replace(',', '.'));
+              if (!unit) { errorBox.textContent = 'Nama satuan wajib diisi.'; errorBox.classList.remove('hidden'); return; }
+              if (!Number.isFinite(factor) || factor <= 0) { errorBox.textContent = 'Faktor konversi harus angka > 0.'; errorBox.classList.remove('hidden'); return; }
+              clean.push({ unit, factorToBase: factor });
+            }
+            try {
+              if (ctx.backend.kind === 'cloud') {
+                ctx.backend.adminSetItemUnits(ctx.token, item.id, clean);
+                item.units = clean;
+                showToast('Konversi disimpan di perangkat — menunggu sinkronisasi');
+              } else {
+                const res = await ctx.backend.adminSetItemUnits(ctx.token, item.id, clean);
+                item.units = res.units;
+                showToast('Konversi disimpan', { tone: 'success' });
+              }
+              loadRows();
+              renderAll();
+            } catch (err) { errorBox.textContent = String(err?.message || 'Gagal menyimpan konversi.'); errorBox.classList.remove('hidden'); }
+          },
+        }, 'Simpan Konversi'),
+      ]);
+      refreshIcons(rowsBox);
+    };
+    // simpan referensi unit di item agar tombol simpan bisa memakai array yang sama
+    render();
+    itemSel.onchange = loadRowsItem;
+  }
+  function loadRowsItem() {
+    loadRows();
+  }
+
+  setChildren(box, [
+    adminCard([
+      h('p', { class: 'text-xs font-extrabold text-slate-800' }, 'Konversi Satuan per Barang'),
+      h('p', { class: 'text-[11px] text-slate-500' }, 'Contoh: satuan dasar Pcs, tambah "Box = 12" artinya 1 Box = 12 Pcs. Saat menghitung, user dapat memilih Box dan qty akan dikonversi ke satuan dasar.'),
+      itemSel,
+      rowsBox,
+      errorBox,
+    ]),
+  ]);
+  loadRows();
+}
+
+function renderAdminUsers(box) {
+  const p = perms();
+  const users = ctx.state.users;
+  const cards = users.map((u) => {
+    const nameInput = h('input', { type: 'text', value: u.name, class: 'flex-1 border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold', 'aria-label': 'Nama user' });
+    const roleSel = h('select', { class: 'border border-slate-300 rounded-lg px-2 py-1.5 text-xs', 'aria-label': 'Role' },
+      Object.values(ROLE).map((r) => h('option', { value: r, selected: r === u.role }, ROLE_LABEL[r])));
+    const whSel = h('select', { class: 'border border-slate-300 rounded-lg px-2 py-1.5 text-xs', 'aria-label': 'Gudang' },
+      ctx.state.warehouses.map((w) => h('option', { value: w.code, selected: w.code === u.warehouseCode }, w.code)));
+    const activeCb = h('input', { type: 'checkbox', checked: u.active !== false, 'aria-label': 'Aktif' });
+    const saveBtn = h('button', {
+      type: 'button', class: 'bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg',
+      onclick: async () => {
+        try {
+          await ctx.backend.adminUpdateUser(ctx.token, { id: u.id, name: nameInput.value.trim(), role: roleSel.value, warehouseCode: whSel.value, active: activeCb.checked });
+          await refreshLocalFromServer();
+          showToast('User diperbarui', { tone: 'success' });
+          renderAdminContent();
+        } catch (err) { showToast(String(err?.message || 'Gagal memperbarui user'), { tone: 'error' }); }
+      },
+    }, 'Simpan');
+    const pinBtn = h('button', {
+      type: 'button', class: 'bg-amber-100 hover:bg-amber-200 text-amber-800 text-[11px] font-bold px-3 py-1.5 rounded-lg',
+      onclick: async () => {
+        const newPin = window.prompt(`Reset PIN untuk ${u.name}. Masukkan PIN baru (6 digit):`);
+        if (!newPin) return;
+        const v = validateNewPin(newPin);
+        if (!v.ok) { showToast(v.message, { tone: 'error' }); return; }
+        try {
+          await ctx.backend.adminResetPin(ctx.token, u.id, newPin);
+          showToast(`PIN ${u.name} direset; wajib ganti saat login`, { tone: 'success' });
+        } catch (err) { showToast(String(err?.message || 'Gagal reset PIN'), { tone: 'error' }); }
+      },
+    }, 'Reset PIN');
+    return adminCard([
+      h('div', { class: 'flex flex-wrap gap-2 items-center' }, [
+        nameInput, roleSel, whSel,
+        h('label', { class: 'flex items-center gap-1 text-[10px] font-bold text-slate-600' }, [activeCb, 'Aktif']),
+      ]),
+      h('div', { class: 'flex items-center justify-between gap-2' }, [
+        h('p', { class: 'text-[10px] text-slate-500' }, `${u.mustChangePin ? 'Wajib ganti PIN' : 'PIN aktif'} • ${u.id.slice(0, 8)}…`),
+        h('div', { class: 'flex gap-2' }, [pinBtn, saveBtn]),
+      ]),
+    ]);
+  });
+
+  const addName = h('input', { type: 'text', placeholder: 'Nama staf baru', class: 'flex-1 border border-slate-300 rounded-lg px-2 py-1.5 text-xs' });
+  const addRole = h('select', { class: 'border border-slate-300 rounded-lg px-2 py-1.5 text-xs' },
+    Object.values(ROLE).map((r) => h('option', { value: r, selected: r === ROLE.COUNTER }, ROLE_LABEL[r])));
+  const addWh = h('select', { class: 'border border-slate-300 rounded-lg px-2 py-1.5 text-xs' },
+    ctx.state.warehouses.map((w) => h('option', { value: w.code }, w.code)));
+  const addPin = h('input', { type: 'password', inputmode: 'numeric', maxlength: '6', placeholder: 'PIN awal 6 digit', class: 'w-36 border border-slate-300 rounded-lg px-2 py-1.5 text-xs tracking-widest' });
+  const addBtn = h('button', {
+    type: 'button', class: 'bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg',
+    onclick: async () => {
+      const v = validateNewPin(addPin.value.trim());
+      if (!addName.value.trim()) { showToast('Nama wajib diisi', { tone: 'error' }); return; }
+      if (!v.ok) { showToast(v.message, { tone: 'error' }); return; }
+      try {
+        await ctx.backend.adminAddUser(ctx.token, { name: addName.value.trim(), role: addRole.value, warehouseCode: addWh.value, pin: addPin.value.trim() });
+        await refreshLocalFromServer();
+        showToast('User ditambahkan; PIN wajib diganti saat login pertama', { tone: 'success' });
+        renderAdminContent();
+      } catch (err) { showToast(String(err?.message || 'Gagal menambah user'), { tone: 'error' }); }
+    },
+  }, '+ Tambah Staf');
+
+  setChildren(box, [
+    ...(p.settings ? cards : []),
+    adminCard([h('p', { class: 'text-xs font-bold text-slate-700' }, 'Tambah Staf Baru'), h('div', { class: 'flex flex-wrap gap-2' }, [addName, addRole, addWh, addPin]), addBtn]),
+  ]);
+}
+
+function renderAdminRoles(box) {
+  const roles = Object.values(ROLE);
+  const keys = ['dashboard', 'formSo', 'barcode', 'variant', 'audit', 'settings', 'canVerify', 'canSeeSystemQty', 'canExportSystemQty', 'canManageSessions'];
+  const draft = {};
+  for (const r of roles) draft[r] = { ...(ROLE_PERMISSIONS[r]), ...(ctx.state.rolePermissions?.[r] || {}) };
+
+  const saveBtn = h('button', {
+    type: 'button', class: 'bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-lg',
+    onclick: async () => {
+      try {
+        await ctx.backend.adminSaveSettings(ctx.token, draft, undefined);
+        ctx.state.rolePermissions = normalizeState({ ...ctx.state, rolePermissions: draft }).rolePermissions;
+        showToast('Hak akses disimpan', { tone: 'success' });
+        renderAll();
+        renderAdminContent();
+      } catch (err) { showToast(String(err?.message || 'Gagal menyimpan hak akses'), { tone: 'error' }); }
+    },
+  }, 'Simpan Hak Akses');
+
+  const table = h('div', { class: 'bg-white border border-slate-200 rounded-xl p-2 overflow-x-auto' }, [
+    h('table', { class: 'w-full text-[11px] border-collapse' }, [
+      h('thead', {}, [h('tr', { class: 'bg-slate-100' }, [
+        h('th', { class: 'text-left p-2 border border-slate-200' }, 'Role'),
+        ...keys.map((k) => h('th', { class: 'p-2 border border-slate-200' }, PERMISSION_LABELS[k] || k)),
+      ])]),
+      h('tbody', {}, roles.map((r) => h('tr', {}, [
+        h('td', { class: 'p-2 border border-slate-200 font-bold' }, ROLE_LABEL[r]),
+        ...keys.map((k) => h('td', { class: 'p-2 border border-slate-200 text-center' }, [
+          h('input', {
+            type: 'checkbox',
+            checked: draft[r][k] === true,
+            'aria-label': `${ROLE_LABEL[r]} ${PERMISSION_LABELS[k] || k}`,
+            onchange: (ev) => { draft[r][k] = ev.target.checked; },
+          }),
+        ])),
+      ]))),
+    ]),
+  ]);
+
+  setChildren(box, [
+    adminCard([
+      h('p', { class: 'text-xs font-extrabold text-slate-800' }, 'Matriks Hak Akses'),
+      h('p', { class: 'text-[11px] text-slate-500' }, 'Perubahan di sini mengubah tampilan menu di klien. Di mode cloud, aturan server tetap menggunakan role & izin yang tersimpan di database (so_admin_save_settings).'),
+    ]),
+    table,
+    saveBtn,
+  ]);
+}
+
+function renderAdminAudit(box) {
+  const session = currentSession();
+  if (!session) { setChildren(box, [h('p', { class: 'text-xs text-slate-500' }, 'Belum ada sesi.')]); return; }
+  const p = perms();
+  const logs = [...(session.auditLogs || [])].reverse();
+  const canSee = p.canSeeSystemQty;
+
+  const items = logs.slice(0, 200).map((l) => {
+    const lines = [
+      h('div', { class: 'flex items-center justify-between gap-2 mb-1' }, [
+        h('span', { class: 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700' }, l.action),
+        h('span', { class: 'text-[10px] text-slate-400' }, `${formatDateTime(l.time)}${l.isSynced === false ? ' • menunggu sync' : ''}`),
+      ]),
+      h('p', { class: 'text-xs font-bold text-slate-800' }, l.itemName || '—'),
+      h('p', { class: 'text-[11px] text-slate-500 mt-0.5 break-words' }, `${l.user || 'Sistem'} (${ROLE_LABEL[l.role] || l.role || '-'}) — ${l.detail || ''}`),
+    ];
+    if (canSee && (l.oldQty !== null || l.newQty !== null || l.statusBefore || l.statusAfter)) {
+      lines.push(h('p', { class: 'text-[10px] text-slate-500 mt-1 font-mono' },
+        `qty ${l.oldQty ?? '—'} → ${l.newQty ?? '—'} ${l.unit || ''} | status ${l.statusBefore || '—'} → ${l.statusAfter || '—'}`));
+    }
+    return adminCard(lines);
+  });
+
+  setChildren(box, [
+    adminCard([
+      h('p', { class: 'text-xs font-extrabold text-slate-800' }, `Audit Log Sesi ${session.code}`),
+      h('p', { class: 'text-[10px] text-slate-500' }, `${logs.length} entri • menampilkan ${Math.min(logs.length, 200)} terbaru`),
+    ]),
+    ...(items.length ? items : [h('div', { class: 'bg-white border border-dashed border-slate-300 rounded-xl p-6 text-center text-xs text-slate-400' }, 'Belum ada aktivitas pada sesi ini.')]),
+  ]);
+}
+
+function renderAdminSettings(box) {
+  const driveInput = h('input', {
+    type: 'url', value: ctx.state.driveUrl || '', placeholder: 'https://drive.google.com/...',
+    class: 'w-full border border-slate-300 rounded-xl px-3 py-2 text-xs',
+    'aria-label': 'URL folder arsip (https)',
+  });
+  const saveDrive = h('button', {
+    type: 'button', class: 'bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-lg',
+    onclick: async () => {
+      const raw = driveInput.value.trim();
+      if (raw && !safeHttpUrl(raw)) { showToast('URL harus diawali https://', { tone: 'error' }); return; }
+      try {
+        await ctx.backend.adminSaveSettings(ctx.token, null, raw);
+        ctx.state.driveUrl = raw;
+        showToast('Pengaturan disimpan', { tone: 'success' });
+        renderAll();
+      } catch (err) { showToast(String(err?.message || 'Gagal menyimpan'), { tone: 'error' }); }
+    },
+  }, 'Simpan');
+
+  const url = safeHttpUrl(ctx.state.driveUrl);
+  setChildren(box, [
+    adminCard([
+      h('p', { class: 'text-xs font-extrabold text-slate-800' }, 'Tautan Arsip (Google Drive)'),
+      h('p', { class: 'text-[11px] text-slate-500' }, 'Hanya URL http(s) yang diterima. Tautan ditampilkan sebagai link eksternal dengan rel="noopener noreferrer".'),
+      driveInput,
+      saveDrive,
+      url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', class: 'text-[11px] font-bold text-blue-600 underline block' }, 'Buka folder arsip') : null,
+    ]),
+    adminCard([
+      h('p', { class: 'text-xs font-extrabold text-slate-800' }, 'Mode Aplikasi'),
+      h('p', { class: 'text-[11px] text-slate-500' }, `Backend aktif: ${describeConnection({ kind: ctx.backend.kind, demo: ctx.backendInfo?.demo })}`),
+      h('p', { class: 'text-[11px] text-slate-500' }, 'Data perangkat: pilih menu Pengaturan koneksi di layar login untuk mengubah URL/key Supabase atau kembali ke mode lokal.'),
+    ]),
+  ]);
+}
+
+async function refreshLocalFromServer() {
+  try {
+    if (ctx.backend.kind === 'cloud') {
+      ctx.syncing = true;
+      await ctx.backend.refresh?.();
+      return;
+    }
+    const payload = await ctx.backend.getState(ctx.token);
+    applyStatePayload(payload);
+    renderAll();
+  } catch (err) {
+    if (err?.pauseQueue) { /* sesi habis */ }
+    console.warn('[refresh]', err);
+  } finally {
+    ctx.syncing = false;
+  }
+}
+
+/* ======================================================================
+ * STATIC HANDLERS
+ * ==================================================================== */
+function wireStaticHandlers() {
+  qs('#btnLogout').addEventListener('click', () => {
+    if (window.confirm('Keluar dari aplikasi?')) handleLogout();
+  });
+  qs('#btnChangePin').addEventListener('click', openChangePin);
+  qs('#btnConfirmChangePin').addEventListener('click', confirmChangePin);
+  qs('#btnOpenAdmin').addEventListener('click', () => openAdminPanel());
+  qs('#btnOpenArea').addEventListener('click', openAreaSetup);
+  qs('#btnChangeArea').addEventListener('click', openAreaSetup);
+  qs('#btnToggleAllAreas').addEventListener('click', toggleAllAreas);
+  qs('#btnApplyArea').addEventListener('click', applyAreaSetup);
+  qs('#btnNewSession').addEventListener('click', createNewSession);
+  qs('#btnSessionStatus').addEventListener('click', toggleSessionStatus);
+  qs('#sessionSelect').addEventListener('change', (ev) => onSessionChange(ev.target.value));
+
+  qs('#mview-DASHBOARD').addEventListener('click', () => switchView('DASHBOARD'));
+  qs('#mview-FORM_SO').addEventListener('click', () => switchView('FORM_SO'));
+  qs('#mview-VARIANT').addEventListener('click', () => switchView('VARIANT'));
+  qs('#btnQuickForm').addEventListener('click', () => switchView('FORM_SO'));
+  qs('#btnQuickScan').addEventListener('click', openScanModal);
+
+  qs('#nav-ALL').addEventListener('click', () => setFilter('ALL'));
+  qs('#nav-PENDING').addEventListener('click', () => setFilter('PENDING'));
+  qs('#nav-BARCODE').addEventListener('click', openScanModal);
+  qs('#nav-VARIANT').addEventListener('click', () => setFilter('VARIANT'));
+  qs('#nav-EXPORT').addEventListener('click', () => doExport('csv'));
+
+  qs('#btnScanForm').addEventListener('click', openScanModal);
+  qs('#mobileItemDropdown').addEventListener('change', (ev) => {
+    const id = ev.target.value;
+    ev.target.value = '';
+    if (id) openCountModal(id);
+  });
+  const search = qs('#searchInput');
+  const debouncedRender = debounce(() => { ctx.ui.search = search.value; renderFormControls(); renderItemList(); refreshIcons(qs('#view-FORM_SO')); }, 180);
+  search.addEventListener('input', debouncedRender);
+  search.addEventListener('search', debouncedRender);
+
+  qs('#fabAddManual').addEventListener('click', openAddManual);
+  qs('#btnSaveManual').addEventListener('click', saveManualItem);
+
+  qs('#btnSaveCount').addEventListener('click', submitCount);
+  qs('#btnVerifyVariant').addEventListener('click', openVerifyModal);
+  qs('#btnConfirmVerify').addEventListener('click', confirmVerify);
+  qs('#countPhysicalInput').addEventListener('input', () => {
+    const item = findItem(ctx.ui.countItemId);
+    if (item) updateConvertHint(item);
+  });
+  qs('#countUnitSelect').addEventListener('change', () => {
+    const item = findItem(ctx.ui.countItemId);
+    if (item) updateConvertHint(item);
+  });
+  qs('#countPhysicalInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') submitCount(); });
+
+  qs('#btnStartCamera').addEventListener('click', startBarcodeCamera);
+  qs('#btnSubmitBarcode').addEventListener('click', submitBarcode);
+  qs('#manualBarcodeInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') submitBarcode(); });
+  // Pastikan kamera berhenti saat modal scan ditutup dengan cara apa pun
+  const scanModalEl = qs('#scanModal');
+  const obs = new MutationObserver(() => { if (scanModalEl.hidden) stopBarcodeCamera(); });
+  obs.observe(scanModalEl, { attributes: true, attributeFilter: ['hidden'] });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') stopBarcodeCamera();
+  });
+
+  window.addEventListener('online', () => {
+    ctx.sync.online = true;
+    if (ctx.token && typeof ctx.backend.resumeQueue === 'function') ctx.backend.resumeQueue();
+    if (ctx.token && typeof ctx.backend.refresh === 'function') ctx.backend.refresh().catch(() => {});
+    renderSyncBadge();
+  });
+  window.addEventListener('offline', () => {
+    ctx.sync.online = false;
+    renderSyncBadge();
+  });
+
+  window.addEventListener('beforeunload', (ev) => {
+    if (ctx.sync.pending > 0) {
+      ev.preventDefault();
+      ev.returnValue = '';
+    }
+  });
+
+  // Tangkap error tak terduga agar tidak layar putih
+  window.addEventListener('error', (ev) => {
+    console.error('[window error]', ev.error || ev.message);
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    console.error('[unhandled rejection]', ev.reason);
+  });
+}
+
+/* ======================================================================
+ * START
+ * ==================================================================== */
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', boot);
+} else {
+  boot();
+}
+
+// Diekspor untuk pengujian/inspeksi (bukan API publik)
+if (typeof window !== 'undefined' && window.SO_DEBUG === true) window.__so = { ctx };
+export const __internals = { ctx };

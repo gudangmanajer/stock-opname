@@ -1,0 +1,32 @@
+{
+  "name": "stock-opname",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Stock Opname Mobile App — offline-first PWA with hardened auth, unit conversion, audited workflow and normalized Supabase backend.",
+  "scripts": {
+    "build": "node scripts/gen-icons.mjs && node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --watch",
+    "icons": "node scripts/gen-icons.mjs",
+    "lint": "eslint src tests scripts",
+    "test": "node --test tests/*.test.mjs",
+    "test:unit": "node --test tests/domain.test.mjs tests/auth.test.mjs tests/infra.test.mjs",
+    "test:e2e": "node --test tests/e2e-dom.test.mjs",
+    "test:db": "node --test tests/supabase-api.test.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@fontsource/inter": "^5.3.2",
+    "@tailwindcss/cli": "^4.3.5",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "happy-dom": "^21.0.4",
+    "lucide": "^1.94.0",
+    "sharp": "^0.35.6",
+    "tailwindcss": "^4.3.5",
+    "xlsx": "^0.18.5"
+  }
+}

@@ -2,1325 +2,407 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <!-- Aksesibilitas: pinch-zoom TIDAK dimatikan (WCAG 1.4.4) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#1d4ed8" />
+    <meta name="description" content="Stock Opname Mobile App — hitung fisik, verifikasi selisih, audit log, offline-first." />
     <title>Stock Opname Mobile App</title>
-    <!-- Font Inter -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <!-- SheetJS (Export/Import Excel .xlsx) -->
-    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <!-- Konfigurasi Supabase terpisah agar tidak tertimpa saat update index.html -->
-    <script src="./config.js"></script>
-    <style>
-        *, *::before, *::after {
-            box-sizing: border-box;
-        }
-        html, body {
-            margin: 0;
-            padding: 0;
-            width: 100%;
-            height: 100%;
-            font-family: 'Inter', system-ui, -apple-system, sans-serif;
-            background: #e2e8f0;
-            color: #1e293b;
-            -webkit-tap-highlight-color: transparent;
-            overflow: hidden;
-        }
-        .app-shell {
-            width: 100%;
-            height: 100%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .phone-frame {
-            width: 100%;
-            height: 100dvh;
-            background: #f8fafc;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            position: relative;
-        }
-        @media (min-width: 640px) {
-            .app-shell {
-                padding: 16px;
-            }
-            .phone-frame {
-                width: 410px;
-                height: 780px;
-                max-height: calc(100vh - 32px);
-                border-radius: 32px;
-                border: 8px solid #0f172a;
-                box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.35);
-            }
-        }
-        .no-scrollbar::-webkit-scrollbar { display: none; }
-        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-        header.app-header {
-            flex: 0 0 auto;
-            width: 100%;
-        }
-        main.app-main {
-            flex: 1 1 auto;
-            min-height: 0;
-            width: 100%;
-            overflow-y: auto;
-            overflow-x: hidden;
-            -webkit-overflow-scrolling: touch;
-            padding: 12px;
-        }
-        nav.app-nav {
-            flex: 0 0 auto;
-            width: 100%;
-        }
-    </style>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./icons/favicon.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <link rel="stylesheet" href="./fonts.css" />
+    <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
     <div class="app-shell">
         <div id="mobileAppFrame" class="phone-frame">
-            <!-- HEADER -->
-            <header class="app-header bg-gradient-to-br from-blue-700 to-blue-600 text-white px-3.5 pt-3.5 pb-2.5 shadow-md z-10">
-                <div class="flex items-start justify-between gap-2 mb-2">
-                    <div class="min-w-0">
-                        <div class="flex items-center gap-2">
-                            <h1 class="text-base font-extrabold tracking-tight leading-none truncate">Stock Opname</h1>
-                            <span id="syncStatusBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 text-[10px] font-semibold whitespace-nowrap">
-                                <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Lokal
-                            </span>
-                        </div>
-                        <p id="headerUserInfo" class="text-[11px] text-blue-100 mt-1 truncate">Memuat...</p>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                        <button onclick="openAdminPanel()" id="btnOpenAdmin" class="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition" title="Pengaturan Admin">
-                            <i data-lucide="settings" class="w-4 h-4"></i>
-                        </button>
-                        <button onclick="openLoginModal()" class="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition" title="Login / Ganti User">
-                            <i data-lucide="log-out" class="w-4 h-4"></i>
-                        </button>
-                    </div>
-                </div>
 
-                <!-- Baris Sesi & Pilih Area -->
-                <div class="flex items-center gap-1.5 mb-2">
-                    <div class="flex-1 min-w-0 bg-blue-800/60 border border-white/15 rounded-lg px-2 py-1 flex items-center gap-1.5">
-                        <i data-lucide="calendar-clock" class="w-3.5 h-3.5 text-blue-200 shrink-0"></i>
-                        <select id="sessionSelect" onchange="changeSession(this.value)" class="w-full min-w-0 bg-transparent text-[11px] font-semibold text-white focus:outline-none">
-                        </select>
-                    </div>
-                    <button onclick="createNewSessionForCurrentWarehouse()" class="bg-white/15 hover:bg-white/25 text-white text-[10px] font-bold px-2 py-1.5 rounded-lg shrink-0 whitespace-nowrap" title="Buat Sesi Baru Hari Ini">
-                        + Sesi
-                    </button>
-                    <button onclick="openAreaSetupModal()" class="bg-amber-400 hover:bg-amber-300 text-slate-900 text-[10px] font-bold px-2 py-1.5 rounded-lg shrink-0 whitespace-nowrap flex items-center gap-1">
-                        <i data-lucide="map-pin" class="w-3 h-3"></i> Area
-                    </button>
-                </div>
-
-                <!-- Navigasi Sub-View (3 kolom rata: Audit Log ada di Pengaturan) -->
-                <div class="grid grid-cols-3 gap-1 bg-blue-900/40 p-1 rounded-xl text-[10px] font-semibold">
-                    <button onclick="switchMobileView('DASHBOARD')" id="mview-DASHBOARD" class="py-1.5 px-1 rounded-lg text-blue-100 hover:bg-white/10 transition flex items-center justify-center gap-1 whitespace-nowrap">
-                        <i data-lucide="layout-dashboard" class="w-3.5 h-3.5 shrink-0"></i><span>Dashboard</span>
-                    </button>
-                    <button onclick="switchMobileView('FORM_SO')" id="mview-FORM_SO" class="py-1.5 px-1 rounded-lg bg-white text-blue-700 transition flex items-center justify-center gap-1 whitespace-nowrap">
-                        <i data-lucide="clipboard-check" class="w-3.5 h-3.5 shrink-0"></i><span>Form SO</span>
-                    </button>
-                    <button onclick="switchMobileView('VARIANT')" id="mview-VARIANT" class="py-1.5 px-1 rounded-lg text-blue-100 hover:bg-white/10 transition flex items-center justify-center gap-1 whitespace-nowrap">
-                        <i data-lucide="alert-triangle" class="w-3.5 h-3.5 shrink-0"></i><span>Variant</span>
-                        <span id="variantBadgeCount" class="px-1 rounded-full bg-rose-500 text-white text-[9px] leading-tight">0</span>
-                    </button>
-                </div>
-            </header>
-
-            <!-- MAIN CONTENT -->
-            <main class="app-main" id="mainScrollArea">
-                <!-- VIEW: DASHBOARD -->
-                <section id="view-DASHBOARD" class="hidden space-y-3 pb-4">
-                    <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm">
-                        <div class="flex items-center justify-between mb-2">
-                            <h2 class="text-sm font-bold text-slate-800">Ringkasan Progres SO</h2>
-                            <span id="dashSessionLabel" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700"></span>
-                        </div>
-                        <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden mb-1.5">
-                            <div id="dashProgressBar" class="h-full bg-emerald-500 rounded-full transition-all" style="width: 0%"></div>
-                        </div>
-                        <p id="dashProgressText" class="text-xs text-slate-500 font-medium">0 / 0 barang selesai</p>
-                    </div>
-
-                    <div class="grid grid-cols-2 gap-2.5">
-                        <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm">
-                            <p class="text-[11px] font-medium text-slate-500">Total Item</p>
-                            <p id="statTotal" class="text-2xl font-extrabold text-slate-800 mt-0.5">0</p>
-                        </div>
-                        <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm">
-                            <p class="text-[11px] font-medium text-amber-600">Belum SO</p>
-                            <p id="statPending" class="text-2xl font-extrabold text-amber-600 mt-0.5">0</p>
-                        </div>
-                        <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm">
-                            <p class="text-[11px] font-medium text-rose-600">Variant</p>
-                            <p id="statVariant" class="text-2xl font-extrabold text-rose-600 mt-0.5">0</p>
-                        </div>
-                        <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm">
-                            <p class="text-[11px] font-medium text-emerald-600">Verified / Balance</p>
-                            <p id="statVerified" class="text-2xl font-extrabold text-emerald-600 mt-0.5">0</p>
-                        </div>
-                    </div>
-
-                    <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm">
-                        <h3 class="text-xs font-bold text-slate-700 mb-2">Aksi Cepat</h3>
-                        <div class="grid grid-cols-2 gap-2">
-                            <button onclick="switchMobileView('FORM_SO')" class="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-1.5">
-                                <i data-lucide="clipboard-check" class="w-4 h-4"></i> Mulai SO
-                            </button>
-                            <button onclick="openScanModal()" class="py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5">
-                                <i data-lucide="scan-barcode" class="w-4 h-4"></i> Scan Barcode
-                            </button>
-                        </div>
-                    </div>
-                </section>
-
-                <!-- VIEW: FORM SO -->
-                <section id="view-FORM_SO" class="space-y-2.5">
-                    <!-- Info Area Aktif -->
-                    <div class="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200">
-                        <div class="min-w-0">
-                            <p class="text-[10px] text-slate-400 font-semibold uppercase">Area Aktif</p>
-                            <p id="activeAreaLabel" class="text-xs font-bold text-slate-700 truncate">Semua Area</p>
-                        </div>
-                        <button onclick="openAreaSetupModal()" class="text-[11px] font-bold text-blue-600 hover:underline shrink-0">Ubah</button>
-                    </div>
-
-                    <!-- Pilih Nama Barang ATAU Scan Barcode (Tanpa SKU) -->
-                    <div class="flex items-center gap-1.5">
-                        <select id="mobileItemDropdown" onchange="onMobileItemDropdownChange()" class="flex-1 min-w-0 bg-white text-slate-700 text-xs font-medium px-2.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm truncate">
-                            <option value="">-- Pilih Nama Barang --</option>
-                        </select>
-                        <button onclick="openScanModal()" class="bg-amber-400 hover:bg-amber-300 text-slate-900 px-3 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1 shrink-0 transition shadow-sm whitespace-nowrap">
-                            <i data-lucide="scan-barcode" class="w-4 h-4 shrink-0"></i>
-                            <span>Barcode</span>
-                        </button>
-                    </div>
-
-                    <!-- Pencarian -->
-                    <div class="relative">
-                        <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
-                        <input id="searchInput" oninput="renderItemList()" type="text" placeholder="Cari nama barang atau lokasi..." class="w-full bg-white text-xs pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                    </div>
-
-                    <!-- Daftar Barang (Tanpa SKU & Tanpa Angka di Kartu) -->
-                    <div id="itemListContainer" class="space-y-2 pb-16"></div>
-                </section>
-
-                <!-- VIEW: VARIANT (Recheck SO) -->
-                <section id="view-VARIANT" class="hidden space-y-2.5">
-                    <div class="bg-rose-50 border border-rose-200 rounded-xl p-3 flex items-start gap-2">
-                        <i data-lucide="alert-triangle" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i>
-                        <div class="text-xs text-rose-800">
-                            <p class="font-bold">Daftar Barang Variant</p>
-                            <p class="text-[11px] text-rose-700 mt-0.5">Khusus Checker / Supervisor / Admin untuk recheck dan verifikasi selisih.</p>
-                        </div>
-                    </div>
-                    <div id="variantListContainer" class="space-y-2 pb-16"></div>
-                </section>
-            </main>
-
-            <!-- FAB Tambah Barang Temuan Manual -->
-            <button onclick="openAddManualModal()" id="fabAddManual" class="absolute right-4 bottom-20 w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-lg flex items-center justify-center transition z-20" title="Tambah Barang Temuan">
-                <i data-lucide="plus" class="w-6 h-6"></i>
-            </button>
-
-            <!-- BOTTOM NAV BAR (5 kolom simetris) -->
-            <nav class="app-nav bg-white border-t border-slate-200 px-1.5 py-2 grid grid-cols-5 gap-0.5 z-10">
-                <button onclick="setMobileFilter('ALL')" id="nav-ALL" class="flex flex-col items-center justify-center gap-0.5 text-blue-600 text-[10px] font-semibold py-1 rounded-lg">
-                    <i data-lucide="package" class="w-4 h-4"></i><span>Semua</span>
-                </button>
-                <button onclick="setMobileFilter('PENDING')" id="nav-PENDING" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 text-[10px] font-medium py-1 rounded-lg">
-                    <i data-lucide="clock" class="w-4 h-4"></i><span>Belum</span>
-                </button>
-                <button onclick="openScanModal()" id="nav-BARCODE" class="flex flex-col items-center justify-center gap-0.5 text-amber-600 text-[10px] font-semibold py-1 rounded-lg">
-                    <i data-lucide="scan-barcode" class="w-4 h-4"></i><span>Barcode</span>
-                </button>
-                <button onclick="setMobileFilter('VARIANT')" id="nav-VARIANT" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 text-[10px] font-medium py-1 rounded-lg">
-                    <i data-lucide="alert-triangle" class="w-4 h-4"></i><span>Variant</span>
-                </button>
-                <button onclick="exportCSV()" id="nav-EXPORT" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 hover:text-emerald-600 text-[10px] font-medium py-1 rounded-lg">
-                    <i data-lucide="download" class="w-4 h-4"></i><span>Export</span>
-                </button>
-            </nav>
-
-            <!-- TOAST NOTIFICATION -->
-            <div id="toastBox" class="hidden absolute top-16 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-full shadow-xl whitespace-nowrap"></div>
-
-            <!-- MODAL: LOGIN + WAJIB GANTI PIN PERTAMA KALI -->
-            <div id="loginModal" class="hidden fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                <div class="bg-white w-full max-w-sm rounded-2xl p-5 shadow-2xl space-y-3.5">
-                    <div class="text-center">
-                        <div class="w-12 h-12 rounded-2xl bg-blue-100 text-blue-600 mx-auto flex items-center justify-center mb-2">
-                            <i data-lucide="shield-check" class="w-6 h-6"></i>
-                        </div>
-                        <h2 class="text-base font-extrabold text-slate-800">Login Stock Opname</h2>
-                        <p class="text-xs text-slate-500">Pilih user & masukkan PIN (default: <b>1234</b>)</p>
-                    </div>
-                    <div class="space-y-2.5">
-                        <div>
-                            <label class="text-[11px] font-bold text-slate-600">Pilih User</label>
-                            <select id="loginUserSelect" onchange="onLoginUserChange()" class="w-full mt-1 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
-                        </div>
-                        <div>
-                            <label class="text-[11px] font-bold text-slate-600">PIN</label>
-                            <input id="loginPinInput" type="password" inputmode="numeric" maxlength="6" placeholder="Masukkan PIN" class="w-full mt-1 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                        </div>
-                        <div id="forceChangePinBox" class="hidden bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
-                            <p class="text-[11px] font-bold text-amber-800">Login pertama kali: wajib ganti PIN baru</p>
-                            <input id="newPinInput" type="password" inputmode="numeric" maxlength="6" placeholder="PIN Baru (min 4 digit)" class="w-full border border-amber-300 rounded-lg px-3 py-2 text-xs" />
-                            <input id="confirmPinInput" type="password" inputmode="numeric" maxlength="6" placeholder="Konfirmasi PIN Baru" class="w-full border border-amber-300 rounded-lg px-3 py-2 text-xs" />
-                        </div>
-                        <p id="loginErrorMsg" class="hidden text-[11px] font-semibold text-rose-600"></p>
-                    </div>
-                    <button onclick="submitLogin()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs py-3 rounded-xl transition">Masuk</button>
-                </div>
+            <!-- BOOT OVERLAY -->
+            <div id="bootScreen" class="boot-screen" role="status" aria-live="polite">
+                <i data-lucide="loader-circle" class="w-6 h-6 text-blue-600 spin"></i>
+                <span>Memuat aplikasi…</span>
             </div>
 
-            <!-- MODAL: PILIH SUB GUDANG & MULTI-AREA SETELAH LOGIN -->
-            <div id="areaSetupModal" class="hidden fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-40 flex items-center justify-center p-4">
-                <div class="bg-white w-full max-w-sm rounded-2xl p-5 shadow-2xl space-y-3.5 max-h-[85vh] flex flex-col">
-                    <div>
-                        <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">Langkah 1</span>
-                        <h2 class="text-base font-extrabold text-slate-800 mt-1">Pilih Sub Gudang & Area</h2>
-                        <p class="text-xs text-slate-500">Pilih satu atau beberapa area kerja sebelum mulai Form SO.</p>
+            <!-- LAYAR AUTH (LOGIN / SETUP ADMIN) — dirender oleh JS -->
+            <section id="authScreen" class="auth-screen hidden" aria-label="Login"></section>
+
+            <!-- APLIKASI UTAMA -->
+            <div id="mainApp" class="hidden flex-col h-full min-h-0" style="display: none;">
+
+                <!-- HEADER -->
+                <header class="app-header bg-gradient-to-br from-blue-700 to-blue-600 text-white px-3.5 pt-3.5 pb-2.5 shadow-md z-10">
+                    <div class="flex items-start justify-between gap-2 mb-2">
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2">
+                                <h1 class="text-base font-extrabold tracking-tight leading-none truncate">Stock Opname</h1>
+                                <span id="syncStatusBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 text-[10px] font-semibold whitespace-nowrap">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Lokal
+                                </span>
+                            </div>
+                            <p id="headerUserInfo" class="text-[11px] text-blue-100 mt-1 truncate">Memuat…</p>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button id="btnOpenAdmin" type="button" class="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition" title="Pengaturan Admin" aria-label="Pengaturan Admin">
+                                <i data-lucide="settings" class="w-4 h-4"></i>
+                            </button>
+                            <button id="btnChangePin" type="button" class="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition" title="Ganti PIN" aria-label="Ganti PIN">
+                                <i data-lucide="key-round" class="w-4 h-4"></i>
+                            </button>
+                            <button id="btnLogout" type="button" class="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition" title="Keluar" aria-label="Keluar">
+                                <i data-lucide="log-out" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Baris Sesi & Pilih Area -->
+                    <div class="flex items-center gap-1.5 mb-2">
+                        <div class="flex-1 min-w-0 bg-blue-800/60 border border-white/15 rounded-lg px-2 py-1 flex items-center gap-1.5">
+                            <i data-lucide="calendar-clock" class="w-3.5 h-3.5 text-blue-200 shrink-0"></i>
+                            <select id="sessionSelect" aria-label="Pilih sesi stock opname" class="w-full min-w-0 bg-transparent text-[11px] font-semibold text-white focus:outline-none"></select>
+                        </div>
+                        <button id="btnNewSession" type="button" class="bg-white/15 hover:bg-white/25 text-white text-[10px] font-bold px-2 py-1.5 rounded-lg shrink-0 whitespace-nowrap" title="Buat Sesi Baru">+ Sesi</button>
+                        <button id="btnSessionStatus" type="button" class="bg-white/15 hover:bg-white/25 text-white text-[10px] font-bold px-2 py-1.5 rounded-lg shrink-0 whitespace-nowrap" title="Buka/Kunci Sesi">Kunci</button>
+                        <button id="btnOpenArea" type="button" class="bg-amber-400 hover:bg-amber-300 text-slate-900 text-[10px] font-bold px-2 py-1.5 rounded-lg shrink-0 whitespace-nowrap flex items-center gap-1">
+                            <i data-lucide="map-pin" class="w-3 h-3"></i> Area
+                        </button>
+                    </div>
+
+                    <!-- Navigasi Sub-View (3 kolom) -->
+                    <div class="grid grid-cols-3 gap-1 bg-blue-900/40 p-1 rounded-xl text-[10px] font-semibold">
+                        <button id="mview-DASHBOARD" type="button" class="py-2 px-1 rounded-lg text-blue-100 hover:bg-white/10 transition flex items-center justify-center gap-1 whitespace-nowrap">
+                            <i data-lucide="layout-dashboard" class="w-3.5 h-3.5 shrink-0"></i><span>Dashboard</span>
+                        </button>
+                        <button id="mview-FORM_SO" type="button" class="py-2 px-1 rounded-lg bg-white text-blue-700 transition flex items-center justify-center gap-1 whitespace-nowrap">
+                            <i data-lucide="clipboard-check" class="w-3.5 h-3.5 shrink-0"></i><span>Form SO</span>
+                        </button>
+                        <button id="mview-VARIANT" type="button" class="py-2 px-1 rounded-lg text-blue-100 hover:bg-white/10 transition flex items-center justify-center gap-1 whitespace-nowrap">
+                            <i data-lucide="alert-triangle" class="w-3.5 h-3.5 shrink-0"></i><span>Varian</span>
+                            <span id="variantBadgeCount" class="px-1 rounded-full bg-rose-500 text-white text-[9px] leading-tight">0</span>
+                        </button>
+                    </div>
+                </header>
+
+                <!-- BANNER OFFLINE / PENDING -->
+                <div id="syncBanner" class="hidden bg-amber-100 border-b border-amber-200 text-amber-900 text-[11px] font-semibold px-3 py-1.5 flex items-center gap-2" role="status" aria-live="polite"></div>
+
+                <!-- MAIN CONTENT -->
+                <main class="app-main" id="mainScrollArea">
+                    <!-- VIEW: DASHBOARD -->
+                    <section id="view-DASHBOARD" class="hidden space-y-3 pb-4" aria-label="Dashboard">
+                        <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm">
+                            <div class="flex items-center justify-between mb-2">
+                                <h2 class="text-sm font-bold text-slate-800">Ringkasan Progres SO</h2>
+                                <span id="dashSessionLabel" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700"></span>
+                            </div>
+                            <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden mb-1.5" role="progressbar" aria-label="Progres hitung" aria-valuemin="0" aria-valuemax="100" id="dashProgressBarOuter">
+                                <div id="dashProgressBar" class="h-full bg-emerald-500 rounded-full transition-all" style="width: 0%"></div>
+                            </div>
+                            <p id="dashProgressText" class="text-xs text-slate-500 font-medium">0 / 0 barang selesai</p>
+                            <p id="dashVerifyText" class="text-[11px] text-slate-400 font-medium mt-0.5"></p>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm">
+                                <p class="text-[11px] font-medium text-slate-500">Total Item</p>
+                                <p id="statTotal" class="text-2xl font-extrabold text-slate-800 mt-0.5">0</p>
+                            </div>
+                            <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm">
+                                <p class="text-[11px] font-medium text-amber-600">Belum SO</p>
+                                <p id="statPending" class="text-2xl font-extrabold text-amber-600 mt-0.5">0</p>
+                            </div>
+                            <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm">
+                                <p class="text-[11px] font-medium text-rose-600">Selisih</p>
+                                <p id="statVariant" class="text-2xl font-extrabold text-rose-600 mt-0.5">0</p>
+                            </div>
+                            <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm">
+                                <p class="text-[11px] font-medium text-emerald-600">Terverifikasi</p>
+                                <p id="statVerified" class="text-2xl font-extrabold text-emerald-600 mt-0.5">0</p>
+                            </div>
+                        </div>
+
+                        <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm">
+                            <h3 class="text-xs font-bold text-slate-700 mb-2">Aksi Cepat</h3>
+                            <div class="grid grid-cols-2 gap-2">
+                                <button id="btnQuickForm" type="button" class="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-1.5">
+                                    <i data-lucide="clipboard-check" class="w-4 h-4"></i> Mulai SO
+                                </button>
+                                <button id="btnQuickScan" type="button" class="py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5">
+                                    <i data-lucide="scan-barcode" class="w-4 h-4"></i> Scan Barcode
+                                </button>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- VIEW: FORM SO -->
+                    <section id="view-FORM_SO" class="space-y-2.5" aria-label="Form Stock Opname">
+                        <div class="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200">
+                            <div class="min-w-0">
+                                <p class="text-[10px] text-slate-400 font-semibold uppercase">Area Aktif</p>
+                                <p id="activeAreaLabel" class="text-xs font-bold text-slate-700 truncate">Semua Area</p>
+                            </div>
+                            <button id="btnChangeArea" type="button" class="text-[11px] font-bold text-blue-600 hover:underline shrink-0">Ubah</button>
+                        </div>
+
+                        <div class="flex items-center gap-1.5">
+                            <select id="mobileItemDropdown" aria-label="Pilih nama barang" class="flex-1 min-w-0 bg-white text-slate-700 text-xs font-medium px-2.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm truncate">
+                                <option value="">-- Pilih Nama Barang --</option>
+                            </select>
+                            <button id="btnScanForm" type="button" class="bg-amber-400 hover:bg-amber-300 text-slate-900 px-3 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1 shrink-0 transition shadow-sm whitespace-nowrap">
+                                <i data-lucide="scan-barcode" class="w-4 h-4 shrink-0"></i><span>Barcode</span>
+                            </button>
+                        </div>
+
+                        <div class="relative">
+                            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                            <input id="searchInput" type="search" autocomplete="off" placeholder="Cari nama barang, SKU, atau lokasi..." aria-label="Cari barang" class="w-full bg-white text-xs pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                        </div>
+
+                        <div id="itemListContainer" class="space-y-2 pb-16"></div>
+                    </section>
+
+                    <!-- VIEW: VARIANT (Recheck SO) -->
+                    <section id="view-VARIANT" class="hidden space-y-2.5" aria-label="Daftar Varian">
+                        <div class="bg-rose-50 border border-rose-200 rounded-xl p-3 flex items-start gap-2">
+                            <i data-lucide="alert-triangle" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i>
+                            <div class="text-xs text-rose-800">
+                                <p class="font-bold">Daftar Barang Selisih (Varian)</p>
+                                <p class="text-[11px] text-rose-700 mt-0.5">Khusus Checker / Supervisor / Admin untuk recheck dan verifikasi selisih.</p>
+                            </div>
+                        </div>
+                        <div id="variantListContainer" class="space-y-2 pb-16"></div>
+                    </section>
+                </main>
+
+                <!-- FAB Tambah Barang Temuan Manual -->
+                <button id="fabAddManual" type="button" class="absolute right-4 bottom-20 w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-lg flex items-center justify-center transition z-20" title="Tambah Barang Temuan" aria-label="Tambah Barang Temuan">
+                    <i data-lucide="plus" class="w-6 h-6"></i>
+                </button>
+
+                <!-- BOTTOM NAV BAR -->
+                <nav class="app-nav bg-white border-t border-slate-200 px-1.5 py-2 grid grid-cols-5 gap-0.5 z-10" aria-label="Navigasi bawah">
+                    <button id="nav-ALL" type="button" class="flex flex-col items-center justify-center gap-0.5 text-blue-600 text-[10px] font-semibold py-1 rounded-lg">
+                        <i data-lucide="package" class="w-4 h-4"></i><span>Semua</span>
+                    </button>
+                    <button id="nav-PENDING" type="button" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 text-[10px] font-medium py-1 rounded-lg">
+                        <i data-lucide="clock" class="w-4 h-4"></i><span>Belum</span>
+                    </button>
+                    <button id="nav-BARCODE" type="button" class="flex flex-col items-center justify-center gap-0.5 text-amber-600 text-[10px] font-semibold py-1 rounded-lg">
+                        <i data-lucide="scan-barcode" class="w-4 h-4"></i><span>Barcode</span>
+                    </button>
+                    <button id="nav-VARIANT" type="button" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 text-[10px] font-medium py-1 rounded-lg">
+                        <i data-lucide="alert-triangle" class="w-4 h-4"></i><span>Varian</span>
+                    </button>
+                    <button id="nav-EXPORT" type="button" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 hover:text-emerald-600 text-[10px] font-medium py-1 rounded-lg">
+                        <i data-lucide="download" class="w-4 h-4"></i><span>Export</span>
+                    </button>
+                </nav>
+            </div>
+
+            <!-- TOAST -->
+            <div id="toastBox" class="hidden absolute top-16 left-1/2 -translate-x-1/2 z-[60] bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-full shadow-xl max-w-[90%] text-center" role="status" aria-live="polite"></div>
+
+            <!-- MODAL: AREA SETUP -->
+            <div id="areaSetupModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="areaSetupTitle">
+                <div class="modal-panel space-y-3.5 flex flex-col max-h-[85vh]">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">Langkah 1</span>
+                            <h2 id="areaSetupTitle" class="text-base font-extrabold text-slate-800 mt-1">Pilih Sub Gudang &amp; Area</h2>
+                            <p class="text-xs text-slate-500">Pilih satu atau beberapa area kerja sebelum mulai Form SO.</p>
+                        </div>
+                        <button type="button" data-close-modal="areaSetupModal" class="text-slate-400 hover:text-slate-700 p-1" aria-label="Tutup">
+                            <i data-lucide="x" class="w-5 h-5"></i>
+                        </button>
                     </div>
                     <div class="space-y-3 overflow-y-auto flex-1 pr-1">
                         <div>
-                            <label class="text-[11px] font-bold text-slate-600">Gudang Utama</label>
+                            <label class="text-[11px] font-bold text-slate-600" for="setupWarehouseDisplay">Gudang Utama</label>
                             <input id="setupWarehouseDisplay" type="text" disabled class="w-full mt-1 bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700" />
                         </div>
                         <div>
-                            <label class="text-[11px] font-bold text-slate-600">Sub Gudang</label>
-                            <select id="setupSubWarehouse" onchange="renderSetupAreaChips()" class="w-full mt-1 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold"></select>
+                            <label class="text-[11px] font-bold text-slate-600" for="setupSubWarehouse">Sub Gudang</label>
+                            <select id="setupSubWarehouse" class="w-full mt-1 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold"></select>
                         </div>
                         <div>
                             <div class="flex items-center justify-between mb-1">
-                                <label class="text-[11px] font-bold text-slate-600">Area (Bisa Multi-Pilih)</label>
-                                <button onclick="toggleSelectAllAreas()" class="text-[10px] font-bold text-blue-600">Pilih Semua</button>
+                                <span class="text-[11px] font-bold text-slate-600">Area (Bisa Multi-Pilih)</span>
+                                <button id="btnToggleAllAreas" type="button" class="text-[10px] font-bold text-blue-600">Pilih Semua</button>
                             </div>
                             <div id="setupAreaChips" class="flex flex-wrap gap-1.5"></div>
                         </div>
                     </div>
-                    <button onclick="applyAreaSetup()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs py-3 rounded-xl">Buka Form SO</button>
+                    <button id="btnApplyArea" type="button" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs py-3 rounded-xl">Buka Form SO</button>
                 </div>
             </div>
 
             <!-- MODAL: INPUT HITUNGAN FISIK & RECHECK -->
-            <div id="countModal" class="hidden fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-40 flex items-center justify-center p-4">
-                <div class="bg-white w-full max-w-sm rounded-2xl p-5 shadow-2xl space-y-3">
+            <div id="countModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="countModalName">
+                <div class="modal-panel space-y-3">
                     <div class="flex items-start justify-between gap-2">
                         <div class="min-w-0">
                             <span id="countModalStatus" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">Belum SO</span>
-                            <h3 id="countModalName" class="text-sm font-extrabold text-slate-800 mt-1">Nama Barang</h3>
+                            <h3 id="countModalName" class="text-sm font-extrabold text-slate-800 mt-1 break-words">Nama Barang</h3>
                             <p id="countModalLocation" class="text-[11px] text-slate-500"></p>
+                            <p id="countModalSku" class="text-[10px] text-slate-400"></p>
                         </div>
-                        <button onclick="closeCountModal()" class="text-slate-400 hover:text-slate-700 p-1">
+                        <button type="button" data-close-modal="countModal" class="text-slate-400 hover:text-slate-700 p-1" aria-label="Tutup">
                             <i data-lucide="x" class="w-5 h-5"></i>
                         </button>
                     </div>
 
-                    <!-- Info Sistem hanya tampil untuk Checker / Supervisor / Admin -->
-                    <div id="countSystemInfo" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center justify-between text-xs">
-                        <span class="text-slate-500 font-medium">Stok Sistem</span>
-                        <span id="countSystemQty" class="font-extrabold text-slate-800">0</span>
+                    <div id="countSystemInfo" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs">
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-500 font-medium">Stok Sistem</span>
+                            <span id="countSystemQty" class="font-extrabold text-slate-800">0</span>
+                        </div>
+                        <div id="countPrevInfo" class="flex items-center justify-between mt-1 pt-1 border-t border-slate-200 hidden">
+                            <span class="text-slate-500 font-medium">Hitungan Sebelumnya</span>
+                            <span id="countPrevQty" class="font-bold text-slate-700">—</span>
+                        </div>
+                        <p id="countVerifyInfo" class="hidden mt-1 pt-1 border-t border-slate-200 text-[10px] text-emerald-700 font-semibold"></p>
                     </div>
 
                     <div class="grid grid-cols-2 gap-2">
                         <div>
-                            <label class="text-[11px] font-bold text-slate-600">Qty Fisik</label>
-                            <input id="countPhysicalInput" type="number" min="0" step="any" placeholder="0" class="w-full mt-1 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-extrabold focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                            <label class="text-[11px] font-bold text-slate-600" for="countPhysicalInput">Qty Fisik</label>
+                            <input id="countPhysicalInput" type="text" inputmode="decimal" autocomplete="off" placeholder="0" class="w-full mt-1 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-extrabold focus:outline-none focus:ring-2 focus:ring-blue-500" />
                         </div>
                         <div>
-                            <label class="text-[11px] font-bold text-slate-600">Satuan Hitung</label>
+                            <label class="text-[11px] font-bold text-slate-600" for="countUnitSelect">Satuan Hitung</label>
                             <select id="countUnitSelect" class="w-full mt-1 border border-slate-300 rounded-xl px-2.5 py-2.5 text-xs font-semibold"></select>
                         </div>
                     </div>
+                    <p id="countConvertHint" class="hidden text-[10px] text-slate-500 -mt-1"></p>
 
                     <div>
-                        <label class="text-[11px] font-bold text-slate-600">Catatan (opsional)</label>
-                        <input id="countNoteInput" type="text" placeholder="Contoh: barang di rak atas / kemasan rusak" class="w-full mt-1 border border-slate-300 rounded-xl px-3 py-2 text-xs" />
+                        <label class="text-[11px] font-bold text-slate-600" for="countNoteInput">Catatan (opsional)</label>
+                        <input id="countNoteInput" type="text" maxlength="200" placeholder="Contoh: barang di rak atas / kemasan rusak" class="w-full mt-1 border border-slate-300 rounded-xl px-3 py-2 text-xs" />
                     </div>
 
+                    <p id="countError" class="hidden text-[11px] font-semibold text-rose-600"></p>
+
                     <div class="flex gap-2 pt-1">
-                        <button onclick="saveCount()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs py-2.5 rounded-xl">Simpan Hitungan</button>
-                        <button id="btnVerifyVariant" onclick="verifyCurrentItem()" class="hidden flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 rounded-xl">Verifikasi</button>
+                        <button id="btnSaveCount" type="button" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs py-2.5 rounded-xl">Simpan Hitungan</button>
+                        <button id="btnVerifyVariant" type="button" class="hidden flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 rounded-xl">Verifikasi</button>
                     </div>
                 </div>
             </div>
 
-            <!-- MODAL: SCAN BARCODE (Kamera BarcodeDetector + Input Manual) -->
-            <div id="scanModal" class="hidden fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                <div class="bg-white w-full max-w-sm rounded-2xl p-5 shadow-2xl space-y-3">
+            <!-- MODAL: VERIFIKASI -->
+            <div id="verifyModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="verifyTitle">
+                <div class="modal-panel space-y-3">
+                    <h3 id="verifyTitle" class="text-sm font-extrabold text-slate-800">Verifikasi Selisih</h3>
+                    <p id="verifyItemName" class="text-xs text-slate-600"></p>
+                    <div class="bg-rose-50 border border-rose-200 rounded-xl p-2.5 text-[11px] text-rose-800">
+                        <div class="flex justify-between"><span>Stok Sistem</span><b id="verifySysQty"></b></div>
+                        <div class="flex justify-between"><span>Qty Fisik</span><b id="verifyPhysQty"></b></div>
+                        <div class="flex justify-between"><span>Selisih</span><b id="verifyDiff"></b></div>
+                    </div>
+                    <div>
+                        <label class="text-[11px] font-bold text-slate-600" for="verifyReasonInput">Catatan recheck (opsional)</label>
+                        <input id="verifyReasonInput" type="text" maxlength="200" placeholder="Contoh: sudah dihitung ulang, barang rusak 2 pcs" class="w-full mt-1 border border-slate-300 rounded-xl px-3 py-2 text-xs" />
+                    </div>
+                    <div class="flex gap-2">
+                        <button type="button" data-close-modal="verifyModal" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2.5 rounded-xl">Batal</button>
+                        <button id="btnConfirmVerify" type="button" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 rounded-xl">Verifikasi</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- MODAL: SCAN BARCODE -->
+            <div id="scanModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="scanTitle">
+                <div class="modal-panel space-y-3">
                     <div class="flex items-center justify-between">
-                        <h3 class="text-sm font-extrabold text-slate-800 flex items-center gap-1.5">
+                        <h3 id="scanTitle" class="text-sm font-extrabold text-slate-800 flex items-center gap-1.5">
                             <i data-lucide="scan-barcode" class="w-4 h-4 text-amber-500"></i> Scan Barcode Barang
                         </h3>
-                        <button onclick="closeScanModal()" class="text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
+                        <button type="button" data-close-modal="scanModal" class="text-slate-400 hover:text-slate-700 p-1" aria-label="Tutup">
+                            <i data-lucide="x" class="w-5 h-5"></i>
+                        </button>
                     </div>
                     <div class="relative bg-slate-900 rounded-xl overflow-hidden aspect-video flex items-center justify-center">
-                        <video id="barcodeVideo" class="w-full h-full object-cover hidden" playsinline></video>
+                        <video id="barcodeVideo" class="w-full h-full object-cover hidden" playsinline muted></video>
                         <div id="barcodePlaceholder" class="text-center text-slate-300 text-xs p-3">
-                            Tekan tombol di bawah untuk mengaktifkan kamera HP atau ketik kode barcode secara manual.
+                            Tekan tombol di bawah untuk mengaktifkan kamera HP, atau ketik kode barcode secara manual.
                         </div>
                     </div>
-                    <button onclick="startBarcodeCamera()" class="w-full bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold text-xs py-2.5 rounded-xl flex items-center justify-center gap-1.5">
+                    <p id="scanError" class="hidden text-[11px] font-semibold text-rose-600"></p>
+                    <button id="btnStartCamera" type="button" class="w-full bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold text-xs py-2.5 rounded-xl flex items-center justify-center gap-1.5">
                         <i data-lucide="camera" class="w-4 h-4"></i> Aktifkan Kamera Barcode
                     </button>
                     <div class="flex gap-2">
-                        <input id="manualBarcodeInput" type="text" placeholder="Atau ketik kode / nama barang..." class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold" />
-                        <button onclick="submitManualBarcode()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 rounded-xl text-xs font-bold">Cari</button>
+                        <input id="manualBarcodeInput" type="text" autocomplete="off" placeholder="Ketik SKU / barcode / nama barang..." aria-label="Kode barcode" class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold" />
+                        <button id="btnSubmitBarcode" type="button" class="bg-blue-600 hover:bg-blue-700 text-white px-4 rounded-xl text-xs font-bold">Cari</button>
                     </div>
+                    <div id="scanResults" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
                 </div>
             </div>
 
             <!-- MODAL: TAMBAH BARANG TEMUAN MANUAL -->
-            <div id="addManualModal" class="hidden fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-40 flex items-center justify-center p-4">
-                <div class="bg-white w-full max-w-sm rounded-2xl p-5 shadow-2xl space-y-3">
+            <div id="addManualModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="addManualTitle">
+                <div class="modal-panel space-y-3">
                     <div class="flex items-center justify-between">
-                        <h3 class="text-sm font-extrabold text-slate-800">Tambah Barang Temuan</h3>
-                        <button onclick="closeAddManualModal()" class="text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
+                        <h3 id="addManualTitle" class="text-sm font-extrabold text-slate-800">Tambah Barang Temuan</h3>
+                        <button type="button" data-close-modal="addManualModal" class="text-slate-400 hover:text-slate-700 p-1" aria-label="Tutup">
+                            <i data-lucide="x" class="w-5 h-5"></i>
+                        </button>
                     </div>
-                    <input id="manualName" type="text" placeholder="Nama Barang" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs" />
+                    <input id="manualName" type="text" maxlength="200" placeholder="Nama Barang (wajib)" aria-label="Nama barang" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs" />
                     <div class="grid grid-cols-2 gap-2">
-                        <input id="manualArea" type="text" placeholder="Area (mis. A-01)" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs" />
-                        <input id="manualUnit" type="text" value="Pcs" placeholder="Satuan" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs" />
+                        <select id="manualArea" aria-label="Area" class="w-full border border-slate-300 rounded-xl px-2.5 py-2 text-xs"></select>
+                        <input id="manualUnit" type="text" maxlength="20" value="Pcs" placeholder="Satuan" aria-label="Satuan" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs" />
                     </div>
-                    <button onclick="saveManualItem()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs py-2.5 rounded-xl">Simpan Barang</button>
+                    <div class="grid grid-cols-2 gap-2">
+                        <input id="manualQty" type="text" inputmode="decimal" placeholder="Qty (opsional)" aria-label="Qty" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs" />
+                        <input id="manualNote" type="text" maxlength="200" placeholder="Catatan (opsional)" aria-label="Catatan" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs" />
+                    </div>
+                    <p id="manualError" class="hidden text-[11px] font-semibold text-rose-600"></p>
+                    <button id="btnSaveManual" type="button" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs py-2.5 rounded-xl">Simpan Barang</button>
                 </div>
             </div>
 
-            <!-- MODAL: PANEL ADMIN / PENGATURAN LENGKAP -->
-            <div id="adminModal" class="hidden fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-4">
+            <!-- MODAL: GANTI PIN -->
+            <div id="changePinModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="changePinTitle">
+                <div class="modal-panel space-y-3">
+                    <div class="flex items-center justify-between">
+                        <h3 id="changePinTitle" class="text-sm font-extrabold text-slate-800">Ganti PIN</h3>
+                        <button type="button" data-close-modal="changePinModal" class="text-slate-400 hover:text-slate-700 p-1" aria-label="Tutup">
+                            <i data-lucide="x" class="w-5 h-5"></i>
+                        </button>
+                    </div>
+                    <input id="cpOldPin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN lama" aria-label="PIN lama" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-xs tracking-widest" />
+                    <input id="cpNewPin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN baru (6 digit)" aria-label="PIN baru" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-xs tracking-widest" />
+                    <input id="cpConfirmPin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Ulangi PIN baru" aria-label="Konfirmasi PIN baru" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-xs tracking-widest" />
+                    <p id="cpError" class="hidden text-[11px] font-semibold text-rose-600"></p>
+                    <button id="btnConfirmChangePin" type="button" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs py-3 rounded-xl">Simpan PIN Baru</button>
+                </div>
+            </div>
+
+            <!-- MODAL: PANEL ADMIN -->
+            <div id="adminModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="adminTitle">
                 <div class="bg-white w-full max-w-3xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
                     <div class="flex items-center justify-between px-4 py-3 border-b border-slate-200 bg-slate-50">
                         <div>
-                            <h3 class="text-sm font-extrabold text-slate-800">Pengaturan & Panel Admin</h3>
-                            <p class="text-[11px] text-slate-500">Gudang, Master Stock, Data Stock, Konversi, Staf, Role Akses & Audit Log</p>
+                            <h3 id="adminTitle" class="text-sm font-extrabold text-slate-800">Pengaturan &amp; Panel Admin</h3>
+                            <p class="text-[11px] text-slate-500">Gudang, Item, Konversi, Staf, Role Akses &amp; Audit Log</p>
                         </div>
-                        <button onclick="closeAdminPanel()" class="text-slate-400 hover:text-slate-700 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+                        <button type="button" data-close-modal="adminModal" class="text-slate-400 hover:text-slate-700 p-1" aria-label="Tutup">
+                            <i data-lucide="x" class="w-5 h-5"></i>
+                        </button>
                     </div>
-                    <!-- Tab Bar Pengaturan -->
-                    <div class="flex items-center gap-1 overflow-x-auto no-scrollbar px-3 py-2 border-b border-slate-200 bg-white text-[11px] font-bold">
-                        <button onclick="switchAdminTab('GUDANG')" id="atab-GUDANG" class="px-3 py-1.5 rounded-lg whitespace-nowrap bg-blue-600 text-white">List Gudang</button>
-                        <button onclick="switchAdminTab('MASTER')" id="atab-MASTER" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Master Stock</button>
-                        <button onclick="switchAdminTab('DATA_SO')" id="atab-DATA_SO" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Data Stock (.xlsx)</button>
-                        <button onclick="switchAdminTab('KONVERSI')" id="atab-KONVERSI" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Konversi</button>
-                        <button onclick="switchAdminTab('USERS')" id="atab-USERS" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Staf & PIN</button>
-                        <button onclick="switchAdminTab('ROLES')" id="atab-ROLES" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Role Akses</button>
-                        <button onclick="switchAdminTab('AUDIT')" id="atab-AUDIT" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Audit Log</button>
-                    </div>
+                    <div id="adminTabs" class="flex items-center gap-1 overflow-x-auto no-scrollbar px-3 py-2 border-b border-slate-200 bg-white text-[11px] font-bold"></div>
                     <div id="adminTabContent" class="p-4 overflow-y-auto flex-1 space-y-3 bg-slate-50/60"></div>
                 </div>
             </div>
+
         </div>
     </div>
 
-    <!-- ============================================================ -->
-    <!-- LOGIKA UTAMA APLIKASI                                        -->
-    <!-- ============================================================ -->
-    <script>
-        const DEFAULT_STATE = {
-            warehouses: [
-                { code: 'PCL', name: 'Gudang Poncol', subWarehouses: ['Sub A', 'Sub B'], areas: ['A-01', 'A-02', 'B-01'] },
-                { code: 'NGY', name: 'Gudang Nogoyoso', subWarehouses: ['Sub Utama'], areas: ['N-01', 'N-02', 'R-01'] }
-            ],
-            users: [
-                { id: 'u1', name: 'Admin Utama', role: 'Admin', warehouseCode: 'PCL', pin: '1234', mustChangePin: false },
-                { id: 'u2', name: 'Budi Santoso', role: 'Supervisor', warehouseCode: 'PCL', pin: '1234', mustChangePin: true },
-                { id: 'u3', name: 'Andi Wijaya', role: 'Counter', warehouseCode: 'PCL', pin: '1234', mustChangePin: true },
-                { id: 'u4', name: 'Siti Rahma', role: 'Checker', warehouseCode: 'PCL', pin: '1234', mustChangePin: true },
-                { id: 'u5', name: 'Rizky Pratama', role: 'Counter', warehouseCode: 'NGY', pin: '1234', mustChangePin: true }
-            ],
-            rolePermissions: {
-                Admin:      { dashboard: true, formSo: true, barcode: true, variant: true, audit: true, settings: true },
-                Supervisor: { dashboard: true, formSo: true, barcode: true, variant: true, audit: true, settings: true },
-                Checker:    { dashboard: true, formSo: true, barcode: true, variant: true, audit: true, settings: false },
-                Counter:    { dashboard: true, formSo: true, barcode: true, variant: false, audit: true, settings: false }
-            },
-            masterStock: [],
-            conversions: [],
-            driveUrl: '',
-            activeSessionId: 'PCL-2026-12-19',
-            sessions: {
-                'PCL-2026-12-19': {
-                    warehouseCode: 'PCL',
-                    createdAt: new Date().toISOString(),
-                    items: [
-                        { id: 'i1', sku: 'BRG-001', name: 'Kertas HVS A4 80gsm', warehouseCode: 'PCL', subWarehouse: 'Sub A', area: 'A-01', unit: 'Rim', sysQty: 120, physQty: null, status: 'Belum SO', note: '' },
-                        { id: 'i2', sku: 'BRG-002', name: 'Pulpen Hitam Standard AE7', warehouseCode: 'PCL', subWarehouse: 'Sub A', area: 'A-02', unit: 'Pcs', sysQty: 240, physQty: 238, status: 'Variant', note: 'Kurang 2 pcs' },
-                        { id: 'i3', sku: 'BRG-003', name: 'Tinta Printer Epson 003', warehouseCode: 'PCL', subWarehouse: 'Sub B', area: 'B-01', unit: 'Botol', sysQty: 45, physQty: 45, status: 'Verified', note: 'Sesuai' },
-                        { id: 'i4', sku: 'BRG-004', name: 'Lakban Bening 2 Inch', warehouseCode: 'PCL', subWarehouse: 'Sub A', area: 'A-01', unit: 'Roll', sysQty: 80, physQty: null, status: 'Belum SO', note: '' }
-                    ],
-                    auditLogs: [
-                        { id: 'l1', time: '2026-12-19 09:10', user: 'Andi Wijaya', role: 'Counter', action: 'INPUT SO', itemName: 'Pulpen Hitam Standard AE7', detail: 'Menyimpan hitungan fisik' },
-                        { id: 'l2', time: '2026-12-19 09:25', user: 'Siti Rahma', role: 'Checker', action: 'VERIFIED', itemName: 'Tinta Printer Epson 003', detail: 'Verifikasi sesuai' }
-                    ]
-                },
-                'NGY-2026-12-19': {
-                    warehouseCode: 'NGY',
-                    createdAt: new Date().toISOString(),
-                    items: [
-                        { id: 'n1', sku: 'NGY-001', name: 'Kardus Packing Besar', warehouseCode: 'NGY', subWarehouse: 'Sub Utama', area: 'N-01', unit: 'Pcs', sysQty: 150, physQty: null, status: 'Belum SO', note: '' },
-                        { id: 'n2', sku: 'NGY-002', name: 'Stretch Film 50cm', warehouseCode: 'NGY', subWarehouse: 'Sub Utama', area: 'N-02', unit: 'Roll', sysQty: 30, physQty: null, status: 'Belum SO', note: '' }
-                    ],
-                    auditLogs: []
-                }
-            }
-        };
-
-        let appState = structuredClone(DEFAULT_STATE);
-        let currentUser = appState.users[0];
-        let currentView = 'FORM_SO';
-        let currentFilter = 'ALL';
-        let selectedSubWarehouse = 'ALL';
-        let selectedAreas = [];
-        let activeCountItemId = null;
-        let currentAdminTab = 'GUDANG';
-        let barcodeStream = null;
-        let barcodeScanTimer = null;
-
-        function getTodayStr() {
-            const d = new Date();
-            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        }
-
-        function getActiveSession() {
-            if (!appState.sessions[appState.activeSessionId]) {
-                const wh = currentUser?.warehouseCode || 'PCL';
-                const id = `${wh}-${getTodayStr()}`;
-                appState.activeSessionId = id;
-                if (!appState.sessions[id]) {
-                    appState.sessions[id] = { warehouseCode: wh, createdAt: new Date().toISOString(), items: [], auditLogs: [] };
-                }
-            }
-            return appState.sessions[appState.activeSessionId];
-        }
-
-        function getPerms() {
-            return appState.rolePermissions[currentUser?.role] || appState.rolePermissions.Counter;
-        }
-
-        function getStatusBadgeClass(status) {
-            if (status === 'Variant') return 'bg-rose-100 text-rose-700';
-            if (status === 'Verified' || status === 'Balance') return 'bg-emerald-100 text-emerald-700';
-            return 'bg-amber-100 text-amber-700';
-        }
-
-        function showToast(msg) {
-            const el = document.getElementById('toastBox');
-            el.textContent = msg;
-            el.classList.remove('hidden');
-            clearTimeout(window._toastTimer);
-            window._toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
-        }
-
-        function notifyCloudChange() {
-            try {
-                if (typeof window.pushCloudState === 'function') window.pushCloudState();
-            } catch (e) {
-                console.warn(e);
-            }
-        }
-
-        window.getCloudStatePayload = function () {
-            return appState;
-        };
-
-        /**
-         * Migrasi otomatis dari format data lama (payload.users / payload.items / payload.warehouses)
-         * ke format baru berbasis sessions, tanpa menghapus data/field lama apa pun.
-         */
-        function migrateLegacyPayload(raw) {
-            if (!raw || typeof raw !== 'object') return raw;
-            const migrated = { ...DEFAULT_STATE, ...raw };
-
-            if (Array.isArray(raw.warehouses) && raw.warehouses.length > 0) {
-                migrated.warehouses = raw.warehouses.map(w => ({
-                    code: w.code || w.id || 'PCL',
-                    name: w.name || w.nama || w.code || 'Gudang',
-                    subWarehouses: Array.isArray(w.subWarehouses) ? w.subWarehouses : (Array.isArray(w.subs) ? w.subs : ['Sub A']),
-                    areas: Array.isArray(w.areas) ? w.areas : (Array.isArray(w.racks) ? w.racks : ['A-01'])
-                }));
-            }
-
-            if (Array.isArray(raw.users) && raw.users.length > 0) {
-                migrated.users = raw.users.map(u => ({
-                    ...u,
-                    id: u.id || ('u-' + Math.random().toString(36).slice(2, 7)),
-                    name: u.name || 'User',
-                    role: u.role || 'Counter',
-                    warehouseCode: u.warehouseCode || u.warehouse || (migrated.warehouses[0]?.code || 'PCL'),
-                    pin: u.pin ? String(u.pin) : '1234',
-                    mustChangePin: typeof u.mustChangePin === 'boolean' ? u.mustChangePin : false
-                }));
-            }
-
-            if (!migrated.rolePermissions || typeof migrated.rolePermissions !== 'object') {
-                migrated.rolePermissions = structuredClone(DEFAULT_STATE.rolePermissions);
-            }
-
-            if (!raw.sessions || typeof raw.sessions !== 'object' || Object.keys(raw.sessions).length === 0) {
-                const defaultWh = migrated.warehouses[0]?.code || 'PCL';
-                const sessionId = raw.activeSessionId || `${defaultWh}-${getTodayStr()}`;
-                const legacyItems = Array.isArray(raw.items) ? raw.items : [];
-                const legacyLogs = Array.isArray(raw.auditLogs) ? raw.auditLogs : [];
-
-                const normalizedItems = legacyItems.map((it, idx) => ({
-                    ...it,
-                    id: it.id || ('it-' + idx),
-                    sku: it.sku || it.kode || `SKU-${idx + 1}`,
-                    name: it.name || it.nama || it.namaBarang || 'Barang',
-                    warehouseCode: it.warehouseCode || it.warehouse || defaultWh,
-                    subWarehouse: it.subWarehouse || it.sub_gudang || 'Sub A',
-                    area: it.area || 'A-01',
-                    unit: it.unit || it.satuan || 'Pcs',
-                    sysQty: Number(it.sysQty ?? it.systemQty ?? it.qty ?? 0),
-                    physQty: (it.physQty !== undefined && it.physQty !== null && it.physQty !== '') ? Number(it.physQty) : null,
-                    status: it.status === 'Variant / Recheck' ? 'Variant' : (it.status || 'Belum SO'),
-                    note: it.note || ''
-                }));
-
-                migrated.sessions = {
-                    [sessionId]: {
-                        warehouseCode: defaultWh,
-                        createdAt: new Date().toISOString(),
-                        items: normalizedItems,
-                        auditLogs: legacyLogs
-                    }
-                };
-                migrated.activeSessionId = sessionId;
-            }
-
-            return migrated;
-        }
-
-        window.applyCloudState = function (payload) {
-            if (!payload || typeof payload !== 'object' || Object.keys(payload).length === 0) return;
-            appState = migrateLegacyPayload(payload);
-            const matchedUser = appState.users.find(u => u.id === currentUser?.id);
-            currentUser = matchedUser || appState.users[0] || currentUser;
-            renderAll();
-        };
-
-        function ensureSessionForUser(user) {
-            const wh = user.warehouseCode || 'PCL';
-            const expectedId = `${wh}-${getTodayStr()}`;
-            if (!appState.sessions[expectedId]) {
-                appState.sessions[expectedId] = { warehouseCode: wh, createdAt: new Date().toISOString(), items: [], auditLogs: [] };
-            }
-            appState.activeSessionId = expectedId;
-        }
-
-        function createNewSessionForCurrentWarehouse() {
-            const wh = currentUser.warehouseCode || 'PCL';
-            const baseId = `${wh}-${getTodayStr()}`;
-            if (!appState.sessions[baseId]) {
-                appState.sessions[baseId] = { warehouseCode: wh, createdAt: new Date().toISOString(), items: [], auditLogs: [] };
-                appState.activeSessionId = baseId;
-            } else {
-                const suffix = String(Object.keys(appState.sessions).filter(k => k.startsWith(baseId)).length + 1).padStart(2, '0');
-                const newId = `${baseId}-${suffix}`;
-                appState.sessions[newId] = { warehouseCode: wh, createdAt: new Date().toISOString(), items: [], auditLogs: [] };
-                appState.activeSessionId = newId;
-            }
-            showToast(`Sesi aktif: ${appState.activeSessionId}`);
-            notifyCloudChange();
-            renderAll();
-        }
-
-        function changeSession(sessionId) {
-            if (appState.sessions[sessionId]) {
-                appState.activeSessionId = sessionId;
-                renderAll();
-            }
-        }
-
-        function renderHeader() {
-            const wh = appState.warehouses.find(w => w.code === currentUser.warehouseCode);
-            document.getElementById('headerUserInfo').textContent = `${currentUser.name} • ${currentUser.role} • ${wh ? wh.code : currentUser.warehouseCode}`;
-            const perms = getPerms();
-            document.getElementById('btnOpenAdmin').classList.toggle('hidden', !perms.settings);
-            document.getElementById('mview-VARIANT').classList.toggle('hidden', !perms.variant);
-            document.getElementById('nav-VARIANT').classList.toggle('hidden', !perms.variant);
-
-            const sel = document.getElementById('sessionSelect');
-            sel.innerHTML = Object.keys(appState.sessions).sort().reverse().map(id =>
-                `<option value="${id}" ${id === appState.activeSessionId ? 'selected' : ''} class="text-slate-900">${id}</option>`
-            ).join('');
-
-            const session = getActiveSession();
-            const variantCount = (session.items || []).filter(i => i.status === 'Variant').length;
-            document.getElementById('variantBadgeCount').textContent = variantCount;
-        }
-
-        function switchMobileView(view) {
-            const perms = getPerms();
-            if (view === 'VARIANT' && !perms.variant) {
-                showToast('Akses Variant khusus Checker/Supervisor/Admin');
-                return;
-            }
-            currentView = view;
-            ['DASHBOARD', 'FORM_SO', 'VARIANT'].forEach(v => {
-                document.getElementById(`view-${v}`).classList.toggle('hidden', v !== view);
-                const btn = document.getElementById(`mview-${v}`);
-                if (btn) {
-                    btn.className = v === view
-                        ? 'py-1.5 px-1 rounded-lg bg-white text-blue-700 transition flex items-center justify-center gap-1 whitespace-nowrap'
-                        : 'py-1.5 px-1 rounded-lg text-blue-100 hover:bg-white/10 transition flex items-center justify-center gap-1 whitespace-nowrap';
-                }
-            });
-            document.getElementById('fabAddManual').classList.toggle('hidden', view !== 'FORM_SO');
-            renderAll();
-        }
-
-        function setMobileFilter(filter) {
-            if (filter === 'VARIANT') {
-                switchMobileView('VARIANT');
-                return;
-            }
-            currentFilter = filter;
-            ['ALL', 'PENDING', 'VARIANT'].forEach(f => {
-                const el = document.getElementById(`nav-${f}`);
-                if (!el) return;
-                const active = f === filter && currentView === 'FORM_SO';
-                el.className = active
-                    ? 'flex flex-col items-center justify-center gap-0.5 text-blue-600 text-[10px] font-semibold py-1 rounded-lg'
-                    : 'flex flex-col items-center justify-center gap-0.5 text-slate-400 text-[10px] font-medium py-1 rounded-lg';
-            });
-            if (currentView !== 'FORM_SO') switchMobileView('FORM_SO');
-            else renderItemList();
-        }
-
-        function getFilteredItems() {
-            const session = getActiveSession();
-            const q = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
-            return (session.items || []).filter(item => {
-                // Counter tidak boleh melihat barang berstatus Variant
-                if (currentUser.role === 'Counter' && item.status === 'Variant') return false;
-                if (selectedSubWarehouse !== 'ALL' && item.subWarehouse !== selectedSubWarehouse) return false;
-                if (selectedAreas.length > 0 && !selectedAreas.includes(item.area)) return false;
-                if (currentFilter === 'PENDING' && item.status !== 'Belum SO') return false;
-                if (q && !(item.name || '').toLowerCase().includes(q) && !(item.area || '').toLowerCase().includes(q)) return false;
-                return true;
-            });
-        }
-
-        function renderDashboard() {
-            const items = getActiveSession().items || [];
-            const total = items.length;
-            const pending = items.filter(i => i.status === 'Belum SO').length;
-            const variant = items.filter(i => i.status === 'Variant').length;
-            const verified = items.filter(i => i.status === 'Verified' || i.status === 'Balance').length;
-            const done = total - pending;
-            const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-
-            document.getElementById('dashSessionLabel').textContent = appState.activeSessionId;
-            document.getElementById('dashProgressBar').style.width = `${pct}%`;
-            document.getElementById('dashProgressText').textContent = `${done} / ${total} barang selesai (${pct}%)`;
-            document.getElementById('statTotal').textContent = total;
-            document.getElementById('statPending').textContent = pending;
-            document.getElementById('statVariant').textContent = variant;
-            document.getElementById('statVerified').textContent = verified;
-        }
-
-        function renderItemDropdown() {
-            const sel = document.getElementById('mobileItemDropdown');
-            const items = getFilteredItems();
-            sel.innerHTML = `<option value="">-- Pilih Nama Barang (${items.length}) --</option>` +
-                items.map(i => `<option value="${i.id}">${i.name}</option>`).join('');
-        }
-
-        function renderItemList() {
-            const container = document.getElementById('itemListContainer');
-            const items = getFilteredItems();
-            const areaText = (selectedSubWarehouse === 'ALL' ? 'Semua Sub Gudang' : selectedSubWarehouse) +
-                ' • ' + (selectedAreas.length === 0 ? 'Semua Area' : selectedAreas.join(', '));
-            document.getElementById('activeAreaLabel').textContent = areaText;
-
-            if (items.length === 0) {
-                container.innerHTML = `<div class="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-xs text-slate-400">Tidak ada barang pada filter ini.</div>`;
-                return;
-            }
-            // Tanpa SKU & Tanpa angka Fisik/Sistem/Selisih pada kartu list
-            container.innerHTML = items.map(item => `
-                <button onclick="openCountModal('${item.id}')" class="w-full text-left bg-white hover:bg-blue-50/40 rounded-2xl p-3 border border-slate-200 shadow-sm transition flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                        <p class="text-xs font-extrabold text-slate-800 truncate">${item.name}</p>
-                        <p class="text-[11px] text-slate-500 mt-0.5 truncate">${item.subWarehouse} • Area ${item.area}</p>
-                    </div>
-                    <span class="shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-full ${getStatusBadgeClass(item.status)}">${item.status}</span>
-                </button>
-            `).join('');
-        }
-
-        function renderVariantList() {
-            const container = document.getElementById('variantListContainer');
-            const items = (getActiveSession().items || []).filter(i => i.status === 'Variant');
-            if (items.length === 0) {
-                container.innerHTML = `<div class="bg-white border border-dashed border-emerald-300 rounded-2xl p-6 text-center text-xs text-emerald-600 font-semibold">Semua stok sudah balance / terverifikasi.</div>`;
-                return;
-            }
-            container.innerHTML = items.map(item => `
-                <button onclick="openCountModal('${item.id}')" class="w-full text-left bg-white hover:bg-rose-50/40 rounded-2xl p-3 border border-rose-200 shadow-sm transition flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                        <p class="text-xs font-extrabold text-slate-800 truncate">${item.name}</p>
-                        <p class="text-[11px] text-slate-500 mt-0.5 truncate">${item.subWarehouse} • Area ${item.area}</p>
-                    </div>
-                    <span class="shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700">Variant</span>
-                </button>
-            `).join('');
-        }
-
-        function renderAll() {
-            renderHeader();
-            renderDashboard();
-            renderItemDropdown();
-            renderItemList();
-            renderVariantList();
-            if (typeof lucide !== 'undefined') lucide.createIcons();
-        }
-
-        // PANEL ADMIN & PENGATURAN LENGKAP (Termasuk Audit Log)
-        function openAdminPanel(defaultTab) {
-            if (defaultTab) currentAdminTab = defaultTab;
-            switchAdminTab(currentAdminTab);
-            document.getElementById('adminModal').classList.remove('hidden');
-        }
-
-        function closeAdminPanel() {
-            document.getElementById('adminModal').classList.add('hidden');
-        }
-
-        function switchAdminTab(tab) {
-            currentAdminTab = tab;
-            ['GUDANG', 'MASTER', 'DATA_SO', 'KONVERSI', 'USERS', 'ROLES', 'AUDIT'].forEach(t => {
-                const btn = document.getElementById(`atab-${t}`);
-                if (!btn) return;
-                btn.className = t === tab
-                    ? 'px-3 py-1.5 rounded-lg whitespace-nowrap bg-blue-600 text-white'
-                    : 'px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100';
-            });
-            renderAdminTabContent();
-        }
-
-        function renderAdminTabContent() {
-            const box = document.getElementById('adminTabContent');
-            if (!box) return;
-
-            if (currentAdminTab === 'GUDANG') {
-                box.innerHTML = appState.warehouses.map(w => `
-                    <div class="bg-white border border-slate-200 rounded-xl p-3">
-                        <p class="text-xs font-extrabold text-slate-800">${w.code} — ${w.name}</p>
-                        <p class="text-[11px] text-slate-500 mt-1"><b>Sub Gudang:</b> ${(w.subWarehouses || []).join(', ')}</p>
-                        <p class="text-[11px] text-slate-500 mt-0.5"><b>Area/Rak:</b> ${(w.areas || []).join(', ')}</p>
-                    </div>
-                `).join('');
-            } else if (currentAdminTab === 'MASTER') {
-                const ms = appState.masterStock || [];
-                box.innerHTML = `
-                    <div class="bg-white border border-slate-200 rounded-xl p-3 text-xs text-slate-600">
-                        Total <b>${ms.length}</b> item Master Stock tersimpan di database.
-                    </div>
-                    <div class="space-y-1.5 max-h-64 overflow-y-auto">
-                        ${ms.slice(0, 50).map(m => `<div class="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs flex justify-between"><span class="font-bold text-slate-800 truncate">${m.name || m.Nama_Barang || m.sku}</span><span class="text-slate-500">${m.sysQty ?? m.Qty ?? 0} ${m.unit || m.Satuan || ''}</span></div>`).join('') || '<p class="text-xs text-slate-400 text-center py-4">Belum ada data Master Stock.</p>'}
-                    </div>
-                `;
-            } else if (currentAdminTab === 'DATA_SO') {
-                const items = getActiveSession().items || [];
-                box.innerHTML = `
-                    <div class="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
-                        <p class="text-xs font-bold text-slate-800">Arsip Sesi Aktif: ${appState.activeSessionId}</p>
-                        <p class="text-[11px] text-slate-500">Total <b>${items.length}</b> barang terdaftar di sesi ini.</p>
-                        ${appState.driveUrl ? `<a href="${appState.driveUrl}" target="_blank" class="inline-block text-[11px] font-bold text-blue-600 underline">Buka Folder Google Drive Arsip</a>` : ''}
-                        <div class="pt-1">
-                            <button onclick="exportCSV()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-lg">Export Laporan CSV</button>
-                        </div>
-                    </div>
-                `;
-            } else if (currentAdminTab === 'KONVERSI') {
-                const conv = appState.conversions || [];
-                box.innerHTML = conv.length > 0
-                    ? conv.map(c => `<div class="bg-white border border-slate-200 rounded-xl p-3 text-xs font-semibold">${JSON.stringify(c)}</div>`).join('')
-                    : `<div class="bg-white border border-dashed border-slate-300 rounded-xl p-6 text-center text-xs text-slate-400">Belum ada data Master Konversi.</div>`;
-            } else if (currentAdminTab === 'USERS') {
-                box.innerHTML = appState.users.map(u => `
-                    <div class="flex items-center justify-between bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">
-                        <div>
-                            <p class="font-bold text-slate-800">${u.name}</p>
-                            <p class="text-[10px] text-slate-500">${u.role} • Gudang ${u.warehouseCode}</p>
-                        </div>
-                        <button onclick="resetUserPin('${u.id}')" class="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200">Reset PIN</button>
-                    </div>
-                `).join('');
-            } else if (currentAdminTab === 'ROLES') {
-                const menus = ['dashboard', 'formSo', 'barcode', 'variant', 'audit', 'settings'];
-                const roles = Object.keys(appState.rolePermissions);
-                box.innerHTML = `
-                    <div class="bg-white border border-slate-200 rounded-xl p-2 overflow-x-auto">
-                        <table class="w-full text-[11px] border-collapse">
-                            <thead>
-                                <tr class="bg-slate-100">
-                                    <th class="text-left p-2 border border-slate-200">Role</th>
-                                    ${menus.map(m => `<th class="p-2 border border-slate-200 capitalize">${m}</th>`).join('')}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                ${roles.map(r => `
-                                    <tr>
-                                        <td class="p-2 border border-slate-200 font-bold">${r}</td>
-                                        ${menus.map(m => `
-                                            <td class="p-2 border border-slate-200 text-center">
-                                                <input type="checkbox" ${appState.rolePermissions[r][m] ? 'checked' : ''} onchange="toggleRolePerm('${r}','${m}',this.checked)" />
-                                            </td>
-                                        `).join('')}
-                                    </tr>
-                                `).join('')}
-                            </tbody>
-                        </table>
-                    </div>
-                `;
-            } else if (currentAdminTab === 'AUDIT') {
-                const logs = [...(getActiveSession().auditLogs || [])].reverse();
-                box.innerHTML = `
-                    <div class="bg-white border border-slate-200 rounded-xl p-3 flex items-center justify-between">
-                        <div>
-                            <p class="text-xs font-bold text-slate-800">Audit Log & Riwayat Hitungan</p>
-                            <p class="text-[10px] text-slate-500">Sesi: ${appState.activeSessionId}</p>
-                        </div>
-                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${logs.length} log</span>
-                    </div>
-                    <div class="space-y-2">
-                        ${logs.length === 0 ? `<div class="bg-white border border-dashed border-slate-300 rounded-xl p-6 text-center text-xs text-slate-400">Belum ada riwayat aktivitas pada sesi ini.</div>` : logs.map(l => `
-                            <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm">
-                                <div class="flex items-center justify-between gap-2 mb-1">
-                                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">${l.action}</span>
-                                    <span class="text-[10px] text-slate-400">${l.time}</span>
-                                </div>
-                                <p class="text-xs font-bold text-slate-800">${l.itemName}</p>
-                                <p class="text-[11px] text-slate-500 mt-0.5">${l.user} (${l.role}) — ${l.detail}</p>
-                            </div>
-                        `).join('')}
-                    </div>
-                `;
-            }
-            if (typeof lucide !== 'undefined') lucide.createIcons();
-        }
-
-        function addAuditLog(action, itemName, detail) {
-            const session = getActiveSession();
-            if (!session.auditLogs) session.auditLogs = [];
-            const now = new Date();
-            const time = `${getTodayStr()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-            session.auditLogs.push({
-                id: 'log-' + Date.now(),
-                time,
-                user: currentUser.name,
-                role: currentUser.role,
-                action,
-                itemName,
-                detail
-            });
-        }
-
-        function onMobileItemDropdownChange() {
-            const id = document.getElementById('mobileItemDropdown').value;
-            if (id) openCountModal(id);
-        }
-
-        function openCountModal(itemId) {
-            const item = (getActiveSession().items || []).find(i => i.id === itemId);
-            if (!item) return;
-            activeCountItemId = itemId;
-            document.getElementById('countModalName').textContent = item.name;
-            document.getElementById('countModalLocation').textContent = `${item.subWarehouse} • Area ${item.area}`;
-            const statusEl = document.getElementById('countModalStatus');
-            statusEl.textContent = item.status;
-            statusEl.className = `text-[10px] font-bold px-2 py-0.5 rounded-full ${getStatusBadgeClass(item.status)}`;
-            document.getElementById('countPhysicalInput').value = item.physQty ?? '';
-            document.getElementById('countNoteInput').value = item.note || '';
-            document.getElementById('countUnitSelect').innerHTML = `<option value="${item.unit}">${item.unit}</option><option value="Dus">Dus</option><option value="Box">Box</option>`;
-
-            const canSeeSystem = currentUser.role !== 'Counter';
-            document.getElementById('countSystemInfo').classList.toggle('hidden', !canSeeSystem);
-            document.getElementById('countSystemQty').textContent = `${item.sysQty} ${item.unit}`;
-            document.getElementById('btnVerifyVariant').classList.toggle('hidden', !(canSeeSystem && item.status === 'Variant'));
-
-            document.getElementById('countModal').classList.remove('hidden');
-        }
-
-        function closeCountModal() {
-            document.getElementById('countModal').classList.add('hidden');
-            activeCountItemId = null;
-        }
-
-        function saveCount() {
-            const item = (getActiveSession().items || []).find(i => i.id === activeCountItemId);
-            if (!item) return;
-            const raw = document.getElementById('countPhysicalInput').value;
-            if (raw === '' || isNaN(Number(raw))) {
-                showToast('Masukkan angka Qty Fisik yang valid');
-                return;
-            }
-            item.physQty = Number(raw);
-            item.note = document.getElementById('countNoteInput').value.trim();
-            item.status = item.physQty === item.sysQty ? 'Balance' : 'Variant';
-            addAuditLog('INPUT SO', item.name, `Status menjadi ${item.status}`);
-            closeCountModal();
-            showToast(`Tersimpan (${item.status})`);
-            notifyCloudChange();
-            renderAll();
-        }
-
-        function verifyCurrentItem() {
-            const item = (getActiveSession().items || []).find(i => i.id === activeCountItemId);
-            if (!item) return;
-            item.status = 'Verified';
-            addAuditLog('VERIFIED', item.name, 'Diverifikasi setelah recheck');
-            closeCountModal();
-            showToast('Barang berhasil diverifikasi');
-            notifyCloudChange();
-            renderAll();
-        }
-
-        // LOGIN & WAJIB GANTI PIN
-        function openLoginModal() {
-            const sel = document.getElementById('loginUserSelect');
-            sel.innerHTML = appState.users.map(u => `<option value="${u.id}">${u.name} (${u.role} - ${u.warehouseCode})</option>`).join('');
-            sel.value = currentUser.id;
-            document.getElementById('loginPinInput').value = '';
-            document.getElementById('newPinInput').value = '';
-            document.getElementById('confirmPinInput').value = '';
-            document.getElementById('loginErrorMsg').classList.add('hidden');
-            onLoginUserChange();
-            document.getElementById('loginModal').classList.remove('hidden');
-        }
-
-        function onLoginUserChange() {
-            const uid = document.getElementById('loginUserSelect').value;
-            const user = appState.users.find(u => u.id === uid);
-            document.getElementById('forceChangePinBox').classList.toggle('hidden', !user?.mustChangePin);
-        }
-
-        function submitLogin() {
-            const uid = document.getElementById('loginUserSelect').value;
-            const pin = document.getElementById('loginPinInput').value.trim();
-            const user = appState.users.find(u => u.id === uid);
-            const errEl = document.getElementById('loginErrorMsg');
-            if (!user || pin !== user.pin) {
-                errEl.textContent = 'PIN salah. Gunakan PIN default 1234 jika belum diganti.';
-                errEl.classList.remove('hidden');
-                return;
-            }
-            if (user.mustChangePin) {
-                const n1 = document.getElementById('newPinInput').value.trim();
-                const n2 = document.getElementById('confirmPinInput').value.trim();
-                if (n1.length < 4 || n1 !== n2) {
-                    errEl.textContent = 'PIN baru minimal 4 digit dan konfirmasi harus sama.';
-                    errEl.classList.remove('hidden');
-                    return;
-                }
-                user.pin = n1;
-                user.mustChangePin = false;
-                notifyCloudChange();
-            }
-            currentUser = user;
-            ensureSessionForUser(user);
-            document.getElementById('loginModal').classList.add('hidden');
-            if (user.role === 'Checker') {
-                switchMobileView('VARIANT');
-            } else {
-                openAreaSetupModal();
-            }
-            renderAll();
-        }
-
-        // PILIH SUB GUDANG & MULTI-AREA
-        function openAreaSetupModal() {
-            const wh = appState.warehouses.find(w => w.code === currentUser.warehouseCode) || appState.warehouses[0];
-            document.getElementById('setupWarehouseDisplay').value = `${wh.code} — ${wh.name}`;
-            const subSel = document.getElementById('setupSubWarehouse');
-            subSel.innerHTML = `<option value="ALL">Semua Sub Gudang</option>` + (wh.subWarehouses || []).map(s => `<option value="${s}">${s}</option>`).join('');
-            subSel.value = selectedSubWarehouse;
-            renderSetupAreaChips();
-            document.getElementById('areaSetupModal').classList.remove('hidden');
-        }
-
-        function renderSetupAreaChips() {
-            const wh = appState.warehouses.find(w => w.code === currentUser.warehouseCode) || appState.warehouses[0];
-            const container = document.getElementById('setupAreaChips');
-            container.innerHTML = (wh.areas || []).map(area => {
-                const active = selectedAreas.includes(area);
-                return `<button type="button" onclick="toggleAreaChip('${area}')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${active ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300'}">${area}</button>`;
-            }).join('');
-        }
-
-        function toggleAreaChip(area) {
-            if (selectedAreas.includes(area)) selectedAreas = selectedAreas.filter(a => a !== area);
-            else selectedAreas.push(area);
-            renderSetupAreaChips();
-        }
-
-        function toggleSelectAllAreas() {
-            const wh = appState.warehouses.find(w => w.code === currentUser.warehouseCode) || appState.warehouses[0];
-            selectedAreas = selectedAreas.length === (wh.areas || []).length ? [] : [...(wh.areas || [])];
-            renderSetupAreaChips();
-        }
-
-        function applyAreaSetup() {
-            selectedSubWarehouse = document.getElementById('setupSubWarehouse').value;
-            document.getElementById('areaSetupModal').classList.add('hidden');
-            switchMobileView('FORM_SO');
-        }
-
-        // BARCODE SCANNER
-        function openScanModal() {
-            document.getElementById('manualBarcodeInput').value = '';
-            document.getElementById('scanModal').classList.remove('hidden');
-        }
-
-        function closeScanModal() {
-            stopBarcodeCamera();
-            document.getElementById('scanModal').classList.add('hidden');
-        }
-
-        function stopBarcodeCamera() {
-            if (barcodeScanTimer) clearInterval(barcodeScanTimer);
-            if (barcodeStream) {
-                barcodeStream.getTracks().forEach(t => t.stop());
-                barcodeStream = null;
-            }
-            document.getElementById('barcodeVideo').classList.add('hidden');
-            document.getElementById('barcodePlaceholder').classList.remove('hidden');
-        }
-
-        async function startBarcodeCamera() {
-            try {
-                if (!navigator.mediaDevices?.getUserMedia) {
-                    showToast('Browser tidak mendukung akses kamera');
-                    return;
-                }
-                barcodeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-                const video = document.getElementById('barcodeVideo');
-                video.srcObject = barcodeStream;
-                await video.play();
-                video.classList.remove('hidden');
-                document.getElementById('barcodePlaceholder').classList.add('hidden');
-
-                if ('BarcodeDetector' in window) {
-                    const detector = new BarcodeDetector({ formats: ['code_128', 'ean_13', 'qr_code', 'code_39'] });
-                    barcodeScanTimer = setInterval(async () => {
-                        try {
-                            const codes = await detector.detect(video);
-                            if (codes.length > 0) {
-                                document.getElementById('manualBarcodeInput').value = codes[0].rawValue;
-                                submitManualBarcode();
-                            }
-                        } catch (e) {}
-                    }, 500);
-                } else {
-                    showToast('Kamera aktif. Ketik kode bila auto-scan tidak didukung.');
-                }
-            } catch (err) {
-                showToast('Gagal membuka kamera. Gunakan input manual.');
-            }
-        }
-
-        function submitManualBarcode() {
-            const q = document.getElementById('manualBarcodeInput').value.trim().toLowerCase();
-            if (!q) return;
-            const found = (getActiveSession().items || []).find(i => (i.sku || '').toLowerCase() === q || (i.name || '').toLowerCase().includes(q));
-            if (found) {
-                closeScanModal();
-                openCountModal(found.id);
-            } else {
-                showToast('Barang tidak ditemukan');
-            }
-        }
-
-        // TAMBAH BARANG TEMUAN MANUAL
-        function openAddManualModal() {
-            document.getElementById('manualName').value = '';
-            document.getElementById('manualArea').value = selectedAreas[0] || '';
-            document.getElementById('addManualModal').classList.remove('hidden');
-        }
-
-        function closeAddManualModal() {
-            document.getElementById('addManualModal').classList.add('hidden');
-        }
-
-        function saveManualItem() {
-            const name = document.getElementById('manualName').value.trim();
-            if (!name) {
-                showToast('Nama barang wajib diisi');
-                return;
-            }
-            const area = document.getElementById('manualArea').value.trim() || 'TEMUAN';
-            const unit = document.getElementById('manualUnit').value.trim() || 'Pcs';
-            const item = {
-                id: 'm-' + Date.now(),
-                sku: 'MANUAL-' + Date.now().toString().slice(-4),
-                name,
-                warehouseCode: currentUser.warehouseCode,
-                subWarehouse: selectedSubWarehouse === 'ALL' ? 'Temuan' : selectedSubWarehouse,
-                area,
-                unit,
-                sysQty: 0,
-                physQty: null,
-                status: 'Belum SO',
-                note: 'Temuan manual'
-            };
-            getActiveSession().items.push(item);
-            addAuditLog('TAMBAH MANUAL', name, `Area ${area}`);
-            closeAddManualModal();
-            notifyCloudChange();
-            renderAll();
-            showToast('Barang temuan ditambahkan');
-        }
-
-        function resetUserPin(userId) {
-            const u = appState.users.find(x => x.id === userId);
-            if (!u) return;
-            u.pin = '1234';
-            u.mustChangePin = true;
-            notifyCloudChange();
-            showToast(`PIN ${u.name} direset ke 1234`);
-        }
-
-        function toggleRolePerm(role, menu, val) {
-            appState.rolePermissions[role][menu] = val;
-            notifyCloudChange();
-            renderAll();
-        }
-
-        function exportCSV() {
-            const session = getActiveSession();
-            const rows = [
-                ['Sesi', 'Nama Barang', 'Sub Gudang', 'Area', 'Satuan', 'Stok Sistem', 'Qty Fisik', 'Status', 'Catatan'],
-                ...(session.items || []).map(i => [
-                    appState.activeSessionId, i.name, i.subWarehouse, i.area, i.unit, i.sysQty, i.physQty ?? '', i.status, i.note || ''
-                ])
-            ];
-            const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `SO_${appState.activeSessionId}.csv`;
-            a.click();
-            URL.revokeObjectURL(url);
-            showToast('Laporan CSV diunduh');
-        }
-
-        window.addEventListener('load', () => {
-            renderAll();
-        });
-    </script>
-
-    <!-- ============================================================ -->
-    <!-- SINKRONISASI REAL-TIME DENGAN SUPABASE (BACA config.js)      -->
-    <!-- ============================================================ -->
-    <script type="module">
-        import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-
-        const cfg = window.SO_SUPABASE_CONFIG || {};
-        const SUPABASE_URL = cfg.url || '';
-        const SUPABASE_ANON_KEY = cfg.anonKey || '';
-        const isConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
-
-        const supabase = isConfigured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
-        let isApplyingRemote = false;
-
-        function setSyncBadge(online) {
-            const el = document.getElementById('syncStatusBadge');
-            if (!el) return;
-            el.innerHTML = online
-                ? `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Live`
-                : `<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Lokal`;
-        }
-
-        async function initSupabaseSync() {
-            if (!supabase) {
-                setSyncBadge(false);
-                return;
-            }
-            try {
-                const { data, error } = await supabase
-                    .from('so_state')
-                    .select('payload')
-                    .eq('id', 'main')
-                    .single();
-
-                if (error) throw error;
-
-                if (data?.payload && Object.keys(data.payload).length > 0) {
-                    isApplyingRemote = true;
-                    try {
-                        window.applyCloudState && window.applyCloudState(data.payload);
-                    } finally {
-                        isApplyingRemote = false;
-                    }
-                } else {
-                    await pushToSupabase();
-                }
-
-                supabase
-                    .channel('so-state-realtime')
-                    .on(
-                        'postgres_changes',
-                        { event: '*', schema: 'public', table: 'so_state', filter: 'id=eq.main' },
-                        (change) => {
-                            const payload = change.new?.payload;
-                            if (!payload || Object.keys(payload).length === 0) return;
-                            isApplyingRemote = true;
-                            try {
-                                window.applyCloudState && window.applyCloudState(payload);
-                            } finally {
-                                isApplyingRemote = false;
-                            }
-                        }
-                    )
-                    .subscribe((status) => {
-                        setSyncBadge(status === 'SUBSCRIBED');
-                    });
-
-                window.pushCloudState = pushToSupabase;
-            } catch (err) {
-                console.error('Supabase init error:', err);
-                setSyncBadge(false);
-            }
-        }
-
-        async function pushToSupabase() {
-            if (!supabase || isApplyingRemote) return;
-            try {
-                const payload = window.getCloudStatePayload ? window.getCloudStatePayload() : null;
-                if (!payload) return;
-                const { error } = await supabase
-                    .from('so_state')
-                    .upsert({
-                        id: 'main',
-                        payload,
-                        updated_at: new Date().toISOString()
-                    });
-                if (error) throw error;
-            } catch (err) {
-                console.error('Supabase push error:', err);
-                setSyncBadge(false);
-            }
-        }
-
-        window.addEventListener('load', () => {
-            initSupabaseSync();
-        });
-    </script>
+    <noscript>
+        <div style="padding:16px;font-family:sans-serif">Aplikasi ini memerlukan JavaScript.</div>
+    </noscript>
+    <!-- <script defer src="./config.js"></script> -->
+    <script defer src="./app.js"></script>
+    <script defer src="./register-sw.js"></script>
 </body>
 </html>
