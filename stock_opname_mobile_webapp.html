@@ -1,0 +1,1501 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <title>Stock Opname Mobile App</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- SheetJS for .xlsx Upload/Download -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <!-- Google Font: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        @media (min-width: 640px) {
+            .phone-frame {
+                width: 390px;
+                height: 820px;
+                border-radius: 40px;
+                box-shadow: 0 25px 60px -15px rgba(15, 23, 42, 0.35), 0 0 0 10px #0f172a;
+            }
+        }
+        @media (max-width: 639px) {
+            .phone-frame {
+                width: 100%;
+                height: 100dvh;
+                border-radius: 0;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-200 min-h-screen flex items-center justify-center sm:p-6 text-slate-800">
+
+    <!-- ===================================================== -->
+    <!-- MOBILE APP CONTAINER (Bingkai HP di Desktop)          -->
+    <!-- ===================================================== -->
+    <div id="mobileAppFrame" class="phone-frame bg-slate-50 flex flex-col overflow-hidden relative">
+
+        <!-- Status Bar (Desktop Preview) -->
+        <div class="hidden sm:flex items-center justify-between px-6 py-2 bg-blue-700 text-white text-[11px] font-semibold shrink-0">
+            <span id="statusClock">09:41</span>
+            <div class="w-20 h-4 bg-slate-900 rounded-full"></div>
+            <div class="flex items-center gap-1.5">
+                <i data-lucide="wifi" class="w-3.5 h-3.5"></i>
+                <i data-lucide="battery-full" class="w-3.5 h-3.5"></i>
+            </div>
+        </div>
+
+        <!-- HEADER MOBILE -->
+        <header class="bg-blue-600 text-white px-4 pt-3 pb-3 shadow-md shrink-0 space-y-2.5">
+            <!-- Baris Judul & Aksi -->
+            <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                    <h1 class="text-base font-bold leading-tight truncate">Stock Opname</h1>
+                    <p class="text-[11px] text-blue-100 truncate flex items-center gap-1.5">
+                        <span id="activeUserLabel">Belum login</span>
+                        <span id="syncStatusBadge" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-blue-800/70 text-[9px] font-semibold text-blue-100">
+                            <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Sync...
+                        </span>
+                    </p>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button onclick="openAdminPanel()" title="Pengaturan Admin (Desktop)" class="p-2 bg-blue-700/80 hover:bg-blue-800 rounded-xl transition">
+                        <i data-lucide="settings" class="w-4 h-4"></i>
+                    </button>
+                    <button onclick="openLoginModal()" title="Ganti User / Logout" class="p-2 bg-blue-700/80 hover:bg-blue-800 rounded-xl transition">
+                        <i data-lucide="log-out" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Pilihan Gudang, Sub Gudang, Staf -->
+            <div class="grid grid-cols-3 gap-1.5">
+                <select id="mobileWarehouseSelect" onchange="onMobileWarehouseChange()" class="bg-blue-700/80 text-white text-[11px] font-medium px-2 py-1.5 rounded-lg border border-blue-400/40 focus:outline-none truncate">
+                    <option value="ALL">Semua Gudang</option>
+                </select>
+                <select id="mobileSubWarehouseSelect" onchange="selectedAreas=[]; renderMultiAreaChips(); renderItems();" class="bg-blue-700/80 text-white text-[11px] font-medium px-2 py-1.5 rounded-lg border border-blue-400/40 focus:outline-none truncate">
+                    <option value="ALL">Semua Area</option>
+                </select>
+                <select id="mobileStaffSelect" onchange="onMobileStaffChange()" class="bg-blue-700/80 text-white text-[11px] font-medium px-2 py-1.5 rounded-lg border border-blue-400/40 focus:outline-none truncate">
+                    <option value="">Pilih Staf</option>
+                </select>
+            </div>
+
+            <!-- Progress Bar Ringkas Mobile -->
+            <div class="bg-blue-800/40 rounded-lg px-2.5 py-1.5 flex items-center gap-2">
+                <span class="text-[10px] font-medium text-blue-100 whitespace-nowrap" id="mobileProgressText">Progress: 0/0 (0%)</span>
+                <div class="flex-1 h-1.5 bg-blue-950/50 rounded-full overflow-hidden">
+                    <div id="mobileProgressBar" class="h-full bg-emerald-400 rounded-full transition-all duration-300" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <!-- Multi-Area Chips -->
+            <div id="multiAreaBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+
+            <!-- Dropdown Nama Barang & Scan Barcode -->
+            <div class="flex gap-1.5">
+                <select id="mobileItemDropdown" onchange="onMobileItemDropdownChange()" class="flex-1 bg-white text-slate-700 text-xs font-medium px-2.5 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-300 shadow-inner truncate">
+                    <option value="">-- Pilih Nama Barang / SKU --</option>
+                </select>
+                <button onclick="openScanModal()" class="bg-blue-800 hover:bg-blue-900 text-white px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1 shrink-0 transition" title="Scan Barcode">
+                    <i data-lucide="scan-barcode" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </header>
+
+        <!-- LOCK AREA & BLIND COUNT STATUS BAR -->
+        <div id="statusBanner" class="px-4 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between text-[11px] shrink-0">
+            <span id="roleModeBadge" class="font-semibold text-slate-600 flex items-center gap-1">
+                <i data-lucide="shield-check" class="w-3.5 h-3.5 text-blue-600"></i> Mode Standar
+            </span>
+            <button id="lockAreaBtn" onclick="toggleLockCurrentArea()" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 transition">
+                Kunci Area
+            </button>
+        </div>
+
+        <!-- MAIN CONTENT (LIST ITEM) -->
+        <main class="flex-1 overflow-y-auto px-3 py-3 space-y-2.5" id="mobileMainContent">
+            <!-- Pencarian Cepat -->
+            <div class="relative">
+                <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                <input type="text" id="searchInput" oninput="renderItems()" placeholder="Cari SKU, nama barang, atau area..." class="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-500">
+            </div>
+
+            <!-- Daftar Barang -->
+            <div id="itemList" class="space-y-2 pb-16"></div>
+        </main>
+
+        <!-- FAB Tambah Item -->
+        <button onclick="openAddItemModal()" class="absolute right-4 bottom-16 w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-lg flex items-center justify-center transition active:scale-95" title="Tambah Barang Manual">
+            <i data-lucide="plus" class="w-6 h-6"></i>
+        </button>
+
+        <!-- BOTTOM NAV BAR -->
+        <nav class="bg-white border-t border-slate-200 px-6 py-2 flex items-center justify-between shrink-0">
+            <button onclick="setMobileFilter('ALL')" id="nav-all" class="flex flex-col items-center gap-0.5 text-blue-600 text-[10px] font-semibold">
+                <i data-lucide="package" class="w-5 h-5"></i> Semua
+            </button>
+            <button onclick="setMobileFilter('PENDING')" id="nav-pending" class="flex flex-col items-center gap-0.5 text-slate-400 text-[10px] font-medium">
+                <i data-lucide="clock" class="w-5 h-5"></i> Belum
+            </button>
+            <button onclick="setMobileFilter('DONE')" id="nav-done" class="flex flex-col items-center gap-0.5 text-slate-400 text-[10px] font-medium">
+                <i data-lucide="check-circle-2" class="w-5 h-5"></i> Selesai
+            </button>
+            <button onclick="exportCSV()" class="flex flex-col items-center gap-0.5 text-slate-400 hover:text-emerald-600 text-[10px] font-medium">
+                <i data-lucide="download" class="w-5 h-5"></i> Export
+            </button>
+        </nav>
+
+        <!-- Home Indicator (Desktop Preview) -->
+        <div class="hidden sm:flex justify-center py-1.5 bg-white shrink-0">
+            <div class="w-28 h-1 bg-slate-300 rounded-full"></div>
+        </div>
+    </div>
+
+    <!-- ===================================================== -->
+    <!-- MODAL LOGIN USER                                      -->
+    <!-- ===================================================== -->
+    <div id="loginModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 space-y-4">
+            <div class="text-center">
+                <div class="w-12 h-12 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-2">
+                    <i data-lucide="user-check" class="w-6 h-6"></i>
+                </div>
+                <h2 class="text-lg font-bold text-slate-800">Login Stock Opname</h2>
+                <p class="text-xs text-slate-500">Pilih user & masukkan PIN (default: <b>1234</b>)</p>
+            </div>
+            <form onsubmit="handleLogin(event)" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Pilih User</label>
+                    <select id="loginUserSelect" class="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">PIN</label>
+                    <input type="password" id="loginPinInput" value="1234" required placeholder="Masukkan PIN" class="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-sm transition">Masuk</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- ===================================================== -->
+    <!-- MODAL HITUNG FISIK (COUNT MODAL) + KALKULATOR KONVERSI-->
+    <!-- ===================================================== -->
+    <div id="countModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-end sm:items-center justify-center sm:p-4">
+        <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 space-y-4">
+            <div class="flex items-start justify-between gap-2">
+                <div>
+                    <span id="countSkuBadge" class="text-[10px] font-mono font-bold bg-blue-50 text-blue-700 px-2 py-0.5 rounded"></span>
+                    <h3 id="countItemName" class="text-base font-bold text-slate-800 mt-1">Nama Barang</h3>
+                    <p id="countItemLoc" class="text-xs text-slate-500"></p>
+                </div>
+                <button onclick="closeCountModal()" class="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div id="countSysQtyRow" class="bg-slate-50 rounded-xl p-3 flex items-center justify-between text-xs border border-slate-200">
+                <span class="text-slate-500 font-medium">Stok Sistem (Acuan)</span>
+                <span id="countSysQty" class="font-bold text-slate-800">0 Pcs</span>
+            </div>
+
+            <form onsubmit="saveCount(event)" class="space-y-3">
+                <input type="hidden" id="countItemId">
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 mb-1">Qty Fisik</label>
+                        <input type="number" step="any" min="0" id="countPhyInput" oninput="updateConversionPreview()" required class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-base font-bold text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 mb-1">Satuan Input</label>
+                        <select id="countUnitSelect" onchange="updateConversionPreview()" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+                    </div>
+                </div>
+                <p id="conversionPreview" class="text-[11px] text-emerald-700 font-medium bg-emerald-50 px-3 py-1.5 rounded-lg hidden"></p>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Catatan (Opsional)</label>
+                    <input type="text" id="countNoteInput" placeholder="Mis. kemasan penyok, segel terbuka..." class="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                <div class="flex gap-2 pt-1">
+                    <button type="button" id="approveDiffBtn" onclick="approveItemDiff()" class="hidden flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs transition">
+                        Verifikasi / Approve Selisih
+                    </button>
+                    <button type="submit" class="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-sm transition">
+                        Simpan Hitungan
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ===================================================== -->
+    <!-- MODAL TAMBAH BARANG MANUAL                            -->
+    <!-- ===================================================== -->
+    <div id="addItemModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-end sm:items-center justify-center sm:p-4">
+        <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-bold text-slate-800">Tambah Barang Temuan</h3>
+                <button onclick="closeAddItemModal()" class="p-1.5 text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <form onsubmit="addNewManualItem(event)" class="space-y-3">
+                <input type="text" id="newItemSku" required placeholder="SKU (mis. BRG-009)" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm">
+                <input type="text" id="newItemName" required placeholder="Nama Barang" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm">
+                <div class="grid grid-cols-2 gap-2">
+                    <input type="text" id="newItemLoc" required placeholder="Area / Rak (mis. A-03)" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm">
+                    <input type="text" id="newItemUnit" value="Pcs" required placeholder="Satuan" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm">
+                </div>
+                <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-sm">Tambahkan</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- ===================================================== -->
+    <!-- MODAL SCAN BARCODE                                    -->
+    <!-- ===================================================== -->
+    <div id="scanModal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-bold text-slate-800">Scan / Input Barcode SKU</h3>
+                <button onclick="closeScanModal()" class="p-1 text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div class="bg-slate-900 rounded-xl p-6 text-center text-white relative overflow-hidden">
+                <i data-lucide="scan-barcode" class="w-12 h-12 mx-auto text-emerald-400 mb-2"></i>
+                <p class="text-xs text-slate-300">Arahkan scanner barcode atau ketik SKU di bawah</p>
+            </div>
+            <form onsubmit="submitBarcodeScan(event)" class="flex gap-2">
+                <input type="text" id="barcodeInput" required placeholder="Contoh: BRG-001" class="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm uppercase focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-semibold">Cari</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- ===================================================== -->
+    <!-- MODAL ADMIN DESKTOP                                   -->
+    <!-- ===================================================== -->
+    <div id="adminDesktopModal" class="hidden fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-40 flex items-center justify-center p-2 sm:p-6">
+        <div class="bg-slate-50 w-full max-w-6xl h-[92vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+            <!-- Admin Header -->
+            <div class="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between shrink-0">
+                <div>
+                    <h2 class="font-bold text-base sm:text-lg leading-tight">Panel Pengaturan Admin (Desktop)</h2>
+                    <p class="text-xs text-slate-400">Kelola Gudang, Master Stock, Data Stock per Area, Master Konversi & Staf SO</p>
+                </div>
+                <button onclick="closeAdminPanel()" class="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg text-xs font-semibold flex items-center gap-1.5">
+                    <i data-lucide="x" class="w-4 h-4"></i> Tutup
+                </button>
+            </div>
+
+            <div class="flex flex-col md:flex-row flex-1 overflow-hidden">
+                <!-- Sidebar Navigation -->
+                <aside class="bg-white border-b md:border-b-0 md:border-r border-slate-200 p-2 md:p-3 flex md:flex-col gap-1 overflow-x-auto shrink-0 md:w-56">
+                    <button onclick="switchAdminTab('warehouses')" id="admin-nav-warehouses" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold bg-blue-50 text-blue-700 whitespace-nowrap">
+                        <i data-lucide="warehouse" class="w-4 h-4"></i> List Gudang
+                    </button>
+                    <button onclick="switchAdminTab('master')" id="admin-nav-master" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap">
+                        <i data-lucide="database" class="w-4 h-4"></i> Master Stock
+                    </button>
+                    <button onclick="switchAdminTab('stock')" id="admin-nav-stock" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap">
+                        <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Data Stock (.xlsx)
+                    </button>
+                    <button onclick="switchAdminTab('conversion')" id="admin-nav-conversion" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap">
+                        <i data-lucide="arrow-left-right" class="w-4 h-4"></i> Master Konversi
+                    </button>
+                    <button onclick="switchAdminTab('staff')" id="admin-nav-staff" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap">
+                        <i data-lucide="users" class="w-4 h-4"></i> Staf SO & Akses
+                    </button>
+                </aside>
+
+                <!-- Admin Tab Content -->
+                <div class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+
+                    <!-- TAB 1: LIST GUDANG -->
+                    <div id="admin-tab-warehouses" class="space-y-4">
+                        <h3 class="font-bold text-slate-800 text-lg">List Gudang, Sub Gudang & Rak</h3>
+                        <form onsubmit="addWarehouse(event)" class="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-3">
+                            <input type="text" id="whCode" required placeholder="Kode (mis. GDG-02)" class="px-3 py-2 text-sm border border-slate-200 rounded-lg">
+                            <input type="text" id="whName" required placeholder="Nama Gudang" class="px-3 py-2 text-sm border border-slate-200 rounded-lg">
+                            <input type="text" id="whSubAreas" placeholder="Sub Gudang (pisah koma)" class="px-3 py-2 text-sm border border-slate-200 rounded-lg">
+                            <input type="text" id="whRacks" placeholder="Rak/Area (pisah koma)" class="px-3 py-2 text-sm border border-slate-200 rounded-lg">
+                            <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg px-4 py-2">+ Tambah</button>
+                        </form>
+                        <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+                            <table class="w-full text-sm text-left">
+                                <thead class="bg-slate-50 text-slate-500 text-xs uppercase border-b">
+                                    <tr>
+                                        <th class="px-4 py-3">Kode</th>
+                                        <th class="px-4 py-3">Nama Gudang</th>
+                                        <th class="px-4 py-3">Sub Gudang</th>
+                                        <th class="px-4 py-3">Rak / Lokasi</th>
+                                        <th class="px-4 py-3 text-right">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminWarehouseTable" class="divide-y divide-slate-100"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- TAB 2: MASTER STOCK -->
+                    <div id="admin-tab-master" class="hidden space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h3 class="font-bold text-slate-800 text-lg">Master Stock per Gudang Utama</h3>
+                                <p class="text-xs text-slate-500">Pilih Gudang Utama dahulu sebelum upload .xlsx (SKU, Nama_Barang, Kategori, Satuan, Qty)</p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <select id="adminMasterWarehouseFilter" onchange="renderAdminMaster()" class="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"></select>
+                                <button onclick="downloadMasterXLSXTemplate()" class="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-lg flex items-center gap-1.5">
+                                    <i data-lucide="download" class="w-3.5 h-3.5"></i> Template .xlsx
+                                </button>
+                                <label class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer">
+                                    <i data-lucide="upload" class="w-3.5 h-3.5"></i> Upload Master .xlsx
+                                    <input type="file" accept=".xlsx,.xls,.csv" onchange="handleMasterXLSXUpload(event)" class="hidden">
+                                </label>
+                            </div>
+                        </div>
+                        <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+                            <table class="w-full text-sm text-left">
+                                <thead class="bg-slate-50 text-slate-500 text-xs uppercase border-b">
+                                    <tr>
+                                        <th class="px-4 py-3">Gudang</th>
+                                        <th class="px-4 py-3">SKU</th>
+                                        <th class="px-4 py-3">Nama Barang</th>
+                                        <th class="px-4 py-3">Kategori</th>
+                                        <th class="px-4 py-3">Satuan</th>
+                                        <th class="px-4 py-3 text-right">Qty Acuan</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminMasterTable" class="divide-y divide-slate-100"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- TAB 3: DATA STOCK PER SUB GUDANG & AREA -->
+                    <div id="admin-tab-stock" class="hidden space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h3 class="font-bold text-slate-800 text-lg">Data Stock per Sub Gudang & Area (<span id="adminStockCount">0</span> item)</h3>
+                                <p class="text-xs text-slate-500">Kolom wajib: SKU, Nama Barang, Area (Akses: Leader / Supervisor / Admin)</p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <select id="adminStockWarehouseFilter" onchange="renderAdminStock()" class="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"></select>
+                                <select id="adminStockUploadMode" class="px-2.5 py-2 text-xs font-semibold border border-slate-200 rounded-lg bg-amber-50 text-amber-800">
+                                    <option value="update">Mode: Update / Tambah</option>
+                                    <option value="replace">Mode: Replace All (Gudang Ini)</option>
+                                </select>
+                                <button onclick="downloadXLSXTemplate()" class="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-lg flex items-center gap-1.5">
+                                    <i data-lucide="download" class="w-3.5 h-3.5"></i> Template .xlsx
+                                </button>
+                                <label class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer">
+                                    <i data-lucide="upload" class="w-3.5 h-3.5"></i> Upload .xlsx
+                                    <input type="file" accept=".xlsx,.xls,.csv" onchange="handleXLSXUpload(event)" class="hidden">
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Rekap Progress per Area & Arsip Google Drive -->
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                            <div class="bg-white p-3.5 rounded-xl border border-slate-200">
+                                <h4 class="text-xs font-bold text-slate-700 uppercase tracking-wide mb-2 flex items-center gap-1.5">
+                                    <i data-lucide="bar-chart-3" class="w-3.5 h-3.5 text-blue-600"></i> Rekap Progress per Area
+                                </h4>
+                                <div id="adminAreaProgressList" class="space-y-2 max-h-32 overflow-y-auto pr-1"></div>
+                            </div>
+                            <div class="bg-white p-3.5 rounded-xl border border-slate-200 flex flex-col justify-between">
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-700 uppercase tracking-wide mb-1 flex items-center gap-1.5">
+                                        <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-emerald-600"></i> Folder Histori Master Stock (Google Drive)
+                                    </h4>
+                                    <p class="text-[11px] text-slate-500 mb-2">Simpan snapshot Master Stock (.xlsx) ke 1 folder arsip di Google Drive.</p>
+                                    <div class="flex gap-1.5">
+                                        <input type="url" id="gdriveFolderUrlInput" placeholder="https://drive.google.com/drive/folders/..." class="flex-1 px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg">
+                                        <button type="button" onclick="saveGdriveFolderUrl()" class="px-2.5 py-1.5 bg-slate-800 text-white text-xs font-semibold rounded-lg">Simpan</button>
+                                    </div>
+                                </div>
+                                <div class="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-100">
+                                    <span class="text-[11px] text-slate-500">Arsip tercatat: <strong id="masterHistoryCount">0</strong> file</span>
+                                    <div class="flex gap-1.5">
+                                        <button type="button" onclick="exportMasterStockArchive()" class="px-2.5 py-1 bg-emerald-600 text-white text-[11px] font-semibold rounded-lg flex items-center gap-1">
+                                            <i data-lucide="download" class="w-3 h-3"></i> Download Arsip .xlsx
+                                        </button>
+                                        <button type="button" onclick="openGdriveFolder()" class="px-2.5 py-1 bg-blue-50 text-blue-700 text-[11px] font-semibold rounded-lg border border-blue-200">
+                                            Buka Drive
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+                            <table class="w-full text-sm text-left">
+                                <thead class="bg-slate-50 text-slate-500 text-xs uppercase border-b">
+                                    <tr>
+                                        <th class="px-4 py-3">SKU</th>
+                                        <th class="px-4 py-3">Nama Barang</th>
+                                        <th class="px-4 py-3">Area</th>
+                                        <th class="px-4 py-3">Sub Gudang</th>
+                                        <th class="px-4 py-3 text-right">Fisik</th>
+                                        <th class="px-4 py-3 text-right">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminStockTable" class="divide-y divide-slate-100"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- TAB 4: MASTER KONVERSI -->
+                    <div id="admin-tab-conversion" class="hidden space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h3 class="font-bold text-slate-800 text-lg">Master Konversi Satuan (<span id="adminConversionCount">0</span> data)</h3>
+                                <p class="text-xs text-slate-500">Upload file .xlsx (SKU, Satuan_Asal, Satuan_Tujuan, Faktor_Konversi)</p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button onclick="downloadConversionXLSXTemplate()" class="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-lg flex items-center gap-1.5">
+                                    <i data-lucide="download" class="w-3.5 h-3.5"></i> Template .xlsx
+                                </button>
+                                <label class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer">
+                                    <i data-lucide="upload" class="w-3.5 h-3.5"></i> Upload Konversi .xlsx
+                                    <input type="file" accept=".xlsx,.xls,.csv" onchange="handleConversionXLSXUpload(event)" class="hidden">
+                                </label>
+                            </div>
+                        </div>
+                        <form onsubmit="addConversionItem(event)" class="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-3">
+                            <input type="text" id="convSku" required placeholder="SKU (mis. BRG-001)" class="px-3 py-2 text-sm border border-slate-200 rounded-lg">
+                            <input type="text" id="convFromUnit" required placeholder="Satuan Asal (mis. Dus)" class="px-3 py-2 text-sm border border-slate-200 rounded-lg">
+                            <input type="text" id="convToUnit" required placeholder="Satuan Tujuan (mis. Pcs)" class="px-3 py-2 text-sm border border-slate-200 rounded-lg">
+                            <input type="number" id="convFactor" min="0.01" step="any" required placeholder="Faktor (mis. 12)" class="px-3 py-2 text-sm border border-slate-200 rounded-lg">
+                            <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg px-4 py-2">+ Tambah</button>
+                        </form>
+                        <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+                            <table class="w-full text-sm text-left">
+                                <thead class="bg-slate-50 text-slate-500 text-xs uppercase border-b">
+                                    <tr>
+                                        <th class="px-4 py-3">SKU</th>
+                                        <th class="px-4 py-3">Satuan Asal</th>
+                                        <th class="px-4 py-3">Satuan Tujuan</th>
+                                        <th class="px-4 py-3 text-right">Faktor Konversi</th>
+                                        <th class="px-4 py-3 text-right">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminConversionTable" class="divide-y divide-slate-100"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- TAB 5: STAF SO & AKSES -->
+                    <div id="admin-tab-staff" class="hidden space-y-4">
+                        <h3 class="font-bold text-slate-800 text-lg">Pengaturan Staf SO & Hak Akses</h3>
+                        <form onsubmit="addStaff(event)" class="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-3">
+                            <input type="text" id="staffName" required placeholder="Nama Staf" class="px-3 py-2 text-sm border border-slate-200 rounded-lg">
+                            <select id="staffRole" class="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white">
+                                <option value="Counter">Counter (Blind Count)</option>
+                                <option value="Checker">Checker (Verifikasi)</option>
+                                <option value="Supervisor">Supervisor</option>
+                                <option value="Admin">Admin</option>
+                            </select>
+                            <select id="staffWh" class="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"></select>
+                            <input type="text" id="staffPin" value="1234" required placeholder="PIN" class="px-3 py-2 text-sm border border-slate-200 rounded-lg">
+                            <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg px-4 py-2">+ Tambah</button>
+                        </form>
+                        <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+                            <table class="w-full text-sm text-left">
+                                <thead class="bg-slate-50 text-slate-500 text-xs uppercase border-b">
+                                    <tr>
+                                        <th class="px-4 py-3">Nama Staf</th>
+                                        <th class="px-4 py-3">Peran</th>
+                                        <th class="px-4 py-3">Gudang</th>
+                                        <th class="px-4 py-3">PIN</th>
+                                        <th class="px-4 py-3 text-right">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminStaffTable" class="divide-y divide-slate-100"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TOAST NOTIFICATION -->
+    <div id="toast" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-xl z-[60] whitespace-nowrap"></div>
+
+    <!-- ===================================================== -->
+    <!-- SINKRONISASI REAL-TIME DENGAN SUPABASE                -->
+    <!-- ===================================================== -->
+    <script type="module">
+        import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+        // Ganti dengan Project URL dan Anon Public Key dari Supabase Settings -> API
+        const SUPABASE_URL = 'https://adtcftnpvomrmjqlsaij.supabase.co';
+        const SUPABASE_ANON_KEY = 'sb_publishable_9TkVDpb0J48DpfVuqGlOMA_3jt20c55';
+
+        const isConfigured = SUPABASE_URL.startsWith('https://') &&
+            !SUPABASE_URL.includes('https://adtcftnpvomrmjqlsaij.supabase.co') &&
+            SUPABASE_ANON_KEY !== 'sb_publishable_9TkVDpb0J48DpfVuqGlOMA_3jt20c55';
+
+        const supabase = isConfigured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+        let isApplyingRemote = false;
+
+        function setSyncBadge(online) {
+            const el = document.getElementById('syncStatusBadge');
+            if (!el) return;
+            el.innerHTML = online
+                ? `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Live`
+                : `<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Lokal`;
+        }
+
+        async function pushToSupabase() {
+            if (!supabase || isApplyingRemote) return;
+            try {
+                const payload = window.getCloudStatePayload ? window.getCloudStatePayload() : null;
+                if (!payload) return;
+                const { error } = await supabase
+                    .from('so_state')
+                    .upsert({
+                        id: 'main',
+                        payload,
+                        updated_at: new Date().toISOString()
+                    });
+                if (error) throw error;
+            } catch (err) {
+                console.error('Supabase push error:', err);
+                setSyncBadge(false);
+            }
+        }
+
+        async function initSupabaseSync() {
+            if (!supabase) {
+                setSyncBadge(false);
+                return;
+            }
+            try {
+                const { data, error } = await supabase
+                    .from('so_state')
+                    .select('payload')
+                    .eq('id', 'main')
+                    .single();
+
+                if (error) throw error;
+
+                if (data?.payload && Object.keys(data.payload).length > 0) {
+                    isApplyingRemote = true;
+                    try {
+                        window.applyCloudState && window.applyCloudState(data.payload);
+                    } finally {
+                        isApplyingRemote = false;
+                    }
+                } else {
+                    await pushToSupabase();
+                }
+
+                supabase
+                    .channel('so-state-realtime')
+                    .on(
+                        'postgres_changes',
+                        { event: '*', schema: 'public', table: 'so_state', filter: 'id=eq.main' },
+                        (change) => {
+                            const payload = change.new?.payload;
+                            if (!payload || Object.keys(payload).length === 0) return;
+                            isApplyingRemote = true;
+                            try {
+                                window.applyCloudState && window.applyCloudState(payload);
+                            } finally {
+                                isApplyingRemote = false;
+                            }
+                        }
+                    )
+                    .subscribe((status) => {
+                        setSyncBadge(status === 'SUBSCRIBED');
+                    });
+
+                window.pushCloudState = pushToSupabase;
+            } catch (err) {
+                console.error('Supabase init error:', err);
+                setSyncBadge(false);
+            }
+        }
+
+        window.addEventListener('load', () => {
+            initSupabaseSync();
+        });
+    </script>
+
+    <script>
+        // ==========================================
+        // DEFAULT DATA
+        // ==========================================
+        const DEFAULT_WAREHOUSES = [
+            { code: 'GDG-01', name: 'Gudang Utama Jakarta', subAreas: ['Area A', 'Area B', 'Transit'], racks: ['A-01', 'A-02', 'B-01'] },
+            { code: 'GDG-02', name: 'Gudang Cabang Bekasi', subAreas: ['Area 1', 'Area 2'], racks: ['R-01', 'R-02'] }
+        ];
+
+        const DEFAULT_MASTER = [
+            { warehouse: 'GDG-01', sku: 'BRG-001', name: 'Kertas HVS A4 80gsm', category: 'ATK', unit: 'Rim', qty: 120 },
+            { warehouse: 'GDG-01', sku: 'BRG-002', name: 'Pulpen Hitam Standard AE7', category: 'ATK', unit: 'Pcs', qty: 240 },
+            { warehouse: 'GDG-01', sku: 'BRG-003', name: 'Tinta Printer Epson 003', category: 'IT', unit: 'Botol', qty: 45 },
+            { warehouse: 'GDG-02', sku: 'BRG-004', name: 'Lakban Bening 2 Inch', category: 'Packing', unit: 'Roll', qty: 80 }
+        ];
+
+        const DEFAULT_ITEMS = [
+            { id: 'itm-1', warehouse: 'GDG-01', subWarehouse: 'Area A', sku: 'BRG-001', name: 'Kertas HVS A4 80gsm', loc: 'A-01', unit: 'Rim', sysQty: 120, phyQty: null, note: '', approved: false },
+            { id: 'itm-2', warehouse: 'GDG-01', subWarehouse: 'Area A', sku: 'BRG-002', name: 'Pulpen Hitam Standard AE7', loc: 'A-02', unit: 'Pcs', sysQty: 240, phyQty: 238, note: '2 pcs rusak', approved: false },
+            { id: 'itm-3', warehouse: 'GDG-01', subWarehouse: 'Area B', sku: 'BRG-003', name: 'Tinta Printer Epson 003', loc: 'B-01', unit: 'Botol', sysQty: 45, phyQty: 45, note: '', approved: true },
+            { id: 'itm-4', warehouse: 'GDG-02', subWarehouse: 'Area 1', sku: 'BRG-004', name: 'Lakban Bening 2 Inch', loc: 'R-01', unit: 'Roll', sysQty: 80, phyQty: null, note: '', approved: false }
+        ];
+
+        const DEFAULT_STAFF = [
+            { id: 'stf-1', name: 'Andi Wijaya', role: 'Counter', warehouse: 'GDG-01', pin: '1234' },
+            { id: 'stf-2', name: 'Siti Rahma', role: 'Checker', warehouse: 'GDG-01', pin: '1234' },
+            { id: 'stf-3', name: 'Budi Santoso', role: 'Supervisor', warehouse: 'ALL', pin: '1234' },
+            { id: 'stf-4', name: 'Admin Utama', role: 'Admin', warehouse: 'ALL', pin: '1234' }
+        ];
+
+        const DEFAULT_CONVERSIONS = [
+            { sku: 'BRG-001', fromUnit: 'Dus', toUnit: 'Rim', factor: 5 },
+            { sku: 'BRG-002', fromUnit: 'Box', toUnit: 'Pcs', factor: 12 }
+        ];
+
+        // ==========================================
+        // STATE
+        // ==========================================
+        let warehouses = JSON.parse(localStorage.getItem('so_mobile_warehouses')) || DEFAULT_WAREHOUSES;
+        let masterItems = JSON.parse(localStorage.getItem('so_mobile_master')) || DEFAULT_MASTER;
+        let items = JSON.parse(localStorage.getItem('so_mobile_items')) || DEFAULT_ITEMS;
+        let conversions = JSON.parse(localStorage.getItem('so_mobile_conversions')) || DEFAULT_CONVERSIONS;
+        let staffList = JSON.parse(localStorage.getItem('so_mobile_staff')) || DEFAULT_STAFF;
+        let lockedAreas = JSON.parse(localStorage.getItem('so_mobile_locked_areas')) || {};
+        let masterHistory = JSON.parse(localStorage.getItem('so_mobile_master_history')) || [];
+        let gdriveFolderUrl = localStorage.getItem('so_mobile_gdrive_url') || '';
+        let activeStaffName = localStorage.getItem('so_mobile_active_staff') || 'Admin Utama';
+        let selectedAreas = [];
+        let mobileFilter = 'ALL';
+        let toastTimer = null;
+
+        function persistData() {
+            localStorage.setItem('so_mobile_warehouses', JSON.stringify(warehouses));
+            localStorage.setItem('so_mobile_master', JSON.stringify(masterItems));
+            localStorage.setItem('so_mobile_items', JSON.stringify(items));
+            localStorage.setItem('so_mobile_conversions', JSON.stringify(conversions));
+            localStorage.setItem('so_mobile_staff', JSON.stringify(staffList));
+            localStorage.setItem('so_mobile_active_staff', activeStaffName);
+            localStorage.setItem('so_mobile_locked_areas', JSON.stringify(lockedAreas));
+            localStorage.setItem('so_mobile_master_history', JSON.stringify(masterHistory));
+            localStorage.setItem('so_mobile_gdrive_url', gdriveFolderUrl);
+
+            // Kirim perubahan ke cloud agar semua HP langsung update real-time
+            if (typeof window.pushCloudState === 'function') {
+                window.pushCloudState();
+            }
+        }
+
+        window.getCloudStatePayload = function () {
+            return {
+                warehouses,
+                masterItems,
+                items,
+                conversions,
+                staffList,
+                lockedAreas,
+                masterHistory,
+                gdriveFolderUrl
+            };
+        };
+
+        window.applyCloudState = function (data) {
+            if (!data) return;
+            if (Array.isArray(data.warehouses)) warehouses = data.warehouses;
+            if (Array.isArray(data.masterItems)) masterItems = data.masterItems;
+            if (Array.isArray(data.items)) items = data.items;
+            if (Array.isArray(data.conversions)) conversions = data.conversions;
+            if (Array.isArray(data.staffList)) staffList = data.staffList;
+            if (data.lockedAreas && typeof data.lockedAreas === 'object') lockedAreas = data.lockedAreas;
+            if (Array.isArray(data.masterHistory)) masterHistory = data.masterHistory;
+            if (typeof data.gdriveFolderUrl === 'string') gdriveFolderUrl = data.gdriveFolderUrl;
+
+            populateMobileSelects();
+            renderMultiAreaChips();
+            renderItems();
+
+            const adminModal = document.getElementById('adminDesktopModal');
+            if (adminModal && !adminModal.classList.contains('hidden')) {
+                populateAdminWarehouseSelects();
+                renderAdminWarehouses();
+                renderAdminMaster();
+                renderAdminStock();
+                renderAdminConversions();
+                renderAdminStaff();
+            }
+        };
+
+        function getActiveStaff() {
+            return staffList.find(s => s.name === activeStaffName) || staffList[0];
+        }
+
+        function showToast(msg) {
+            const el = document.getElementById('toast');
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+        }
+
+        function updateClock() {
+            const el = document.getElementById('statusClock');
+            if (!el) return;
+            const now = new Date();
+            el.textContent = now.toTimeString().slice(0, 5);
+        }
+
+        // ==========================================
+        // MOBILE DROPDOWNS & ROLE LOGIC
+        // ==========================================
+        function populateMobileSelects() {
+            const staff = getActiveStaff();
+            const whSel = document.getElementById('mobileWarehouseSelect');
+            const stSel = document.getElementById('mobileStaffSelect');
+
+            whSel.innerHTML = `<option value="ALL">Semua Gudang</option>` +
+                warehouses.map(w => `<option value="${w.code}">${w.code} - ${w.name}</option>`).join('');
+
+            stSel.innerHTML = staffList.map(s => `<option value="${s.name}">${s.name} (${s.role})</option>`).join('');
+            stSel.value = staff.name;
+
+            // Otomatis kunci gudang untuk Counter
+            if (staff.role === 'Counter' && staff.warehouse && staff.warehouse !== 'ALL') {
+                whSel.value = staff.warehouse;
+                whSel.disabled = true;
+            } else {
+                whSel.disabled = false;
+                if (staff.warehouse && staff.warehouse !== 'ALL') whSel.value = staff.warehouse;
+            }
+
+            document.getElementById('activeUserLabel').textContent = `${staff.name} • ${staff.role}`;
+            const badge = document.getElementById('roleModeBadge');
+            if (staff.role === 'Counter') {
+                badge.innerHTML = `<i data-lucide="eye-off" class="w-3.5 h-3.5 text-amber-600"></i> Blind Count Aktif`;
+            } else {
+                badge.innerHTML = `<i data-lucide="shield-check" class="w-3.5 h-3.5 text-blue-600"></i> Mode ${staff.role}`;
+            }
+
+            populateSubWarehouseSelect(false);
+            lucide.createIcons();
+        }
+
+        function onMobileWarehouseChange() {
+            selectedAreas = [];
+            populateSubWarehouseSelect(true);
+        }
+
+        function onMobileStaffChange() {
+            activeStaffName = document.getElementById('mobileStaffSelect').value;
+            persistData();
+            populateMobileSelects();
+            renderItems();
+        }
+
+        function populateSubWarehouseSelect(shouldRender = true) {
+            const whCode = document.getElementById('mobileWarehouseSelect').value;
+            const subSel = document.getElementById('mobileSubWarehouseSelect');
+            const wh = warehouses.find(w => w.code === whCode);
+            const areas = wh ? (wh.subAreas || []) : [...new Set(items.map(i => i.subWarehouse).filter(Boolean))];
+            subSel.innerHTML = `<option value="ALL">Semua Area</option>` +
+                areas.map(a => `<option value="${a}">${a}</option>`).join('');
+            renderMultiAreaChips();
+            if (shouldRender) renderItems();
+        }
+
+        function renderMultiAreaChips() {
+            const bar = document.getElementById('multiAreaBar');
+            const whCode = document.getElementById('mobileWarehouseSelect').value;
+            const subSel = document.getElementById('mobileSubWarehouseSelect').value;
+            const areaSet = new Set();
+            items.forEach(item => {
+                const matchWh = whCode === 'ALL' || (item.warehouse || 'GDG-01') === whCode;
+                const matchSub = subSel === 'ALL' || (item.subWarehouse || '-') === subSel;
+                if (matchWh && matchSub && item.loc && item.loc !== '-') areaSet.add(item.loc);
+            });
+            const availableAreas = Array.from(areaSet);
+            if (availableAreas.length === 0) {
+                bar.innerHTML = '';
+                return;
+            }
+            bar.innerHTML = `<span class="text-[10px] text-blue-100 shrink-0 mr-1">Area:</span>` +
+                availableAreas.map(area => {
+                    const active = selectedAreas.includes(area);
+                    const cls = active
+                        ? 'bg-white text-blue-700 font-semibold border-white'
+                        : 'bg-blue-700/60 text-blue-100 border-blue-400/40';
+                    return `<button type="button" onclick="toggleMultiArea('${area.replace(/'/g, "\\'")}')" class="px-2 py-0.5 rounded-full text-[10px] border whitespace-nowrap transition ${cls}">${area}</button>`;
+                }).join('');
+        }
+
+        function toggleMultiArea(area) {
+            if (selectedAreas.includes(area)) selectedAreas = selectedAreas.filter(a => a !== area);
+            else selectedAreas.push(area);
+            renderMultiAreaChips();
+            renderItems();
+        }
+
+        function onMobileItemDropdownChange() {
+            const itemId = document.getElementById('mobileItemDropdown').value;
+            if (!itemId) return;
+            openCountModal(itemId);
+            document.getElementById('mobileItemDropdown').value = '';
+        }
+
+        function setMobileFilter(f) {
+            mobileFilter = f;
+            ['ALL', 'PENDING', 'DONE'].forEach(k => {
+                const el = document.getElementById(`nav-${k.toLowerCase()}`);
+                if (!el) return;
+                el.className = k === f
+                    ? 'flex flex-col items-center gap-0.5 text-blue-600 text-[10px] font-semibold'
+                    : 'flex flex-col items-center gap-0.5 text-slate-400 text-[10px] font-medium';
+            });
+            renderItems();
+        }
+
+        function getCurrentAreaKey() {
+            const wh = document.getElementById('mobileWarehouseSelect').value;
+            const sub = document.getElementById('mobileSubWarehouseSelect').value;
+            return `${wh}__${sub}`;
+        }
+
+        function toggleLockCurrentArea() {
+            const staff = getActiveStaff();
+            const key = getCurrentAreaKey();
+            const isLocked = !!lockedAreas[key];
+            if (isLocked && !['Checker', 'Supervisor', 'Admin'].includes(staff.role)) {
+                showToast('Hanya Checker/Supervisor/Admin yang bisa membuka kunci');
+                return;
+            }
+            lockedAreas[key] = !isLocked;
+            persistData();
+            renderItems();
+            showToast(lockedAreas[key] ? 'Area berhasil dikunci' : 'Kunci area dibuka');
+        }
+
+        // ==========================================
+        // RENDER LIST ITEM MOBILE
+        // ==========================================
+        function renderItems() {
+            const selWh = document.getElementById('mobileWarehouseSelect').value;
+            const selSub = document.getElementById('mobileSubWarehouseSelect').value;
+            const q = (document.getElementById('searchInput')?.value || '').toLowerCase();
+            const staff = getActiveStaff();
+            const isBlind = staff.role === 'Counter';
+            const areaLocked = !!lockedAreas[getCurrentAreaKey()];
+
+            const lockBtn = document.getElementById('lockAreaBtn');
+            lockBtn.textContent = areaLocked ? 'Area Terkunci' : 'Kunci Area';
+            lockBtn.className = areaLocked
+                ? 'px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-300 text-rose-700 font-semibold'
+                : 'px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold';
+
+            const scopedItems = items.filter(item => {
+                const matchWh = selWh === 'ALL' || (item.warehouse || 'GDG-01') === selWh;
+                const matchSub = selSub === 'ALL' || (item.subWarehouse || '-') === selSub;
+                const matchArea = selectedAreas.length === 0 || selectedAreas.includes(item.loc);
+                return matchWh && matchSub && matchArea;
+            });
+
+            // Dropdown Nama Barang
+            const dd = document.getElementById('mobileItemDropdown');
+            dd.innerHTML = `<option value="">-- Pilih Nama Barang / SKU (${scopedItems.length}) --</option>` +
+                scopedItems.map(i => `<option value="${i.id}">${i.sku} - ${i.name} [${i.loc || '-'}]</option>`).join('');
+
+            // Progress Bar
+            const doneCount = scopedItems.filter(i => i.phyQty !== null && i.phyQty !== undefined).length;
+            const totalCount = scopedItems.length;
+            const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+            document.getElementById('mobileProgressText').textContent = `Progress: ${doneCount}/${totalCount} (${pct}%)`;
+            document.getElementById('mobileProgressBar').style.width = `${pct}%`;
+
+            // Filter Search & Status
+            const filtered = scopedItems.filter(i => {
+                const matchQ = !q || i.sku.toLowerCase().includes(q) || i.name.toLowerCase().includes(q) || (i.loc || '').toLowerCase().includes(q);
+                const isDone = i.phyQty !== null && i.phyQty !== undefined;
+                const matchF = mobileFilter === 'ALL' || (mobileFilter === 'DONE' ? isDone : !isDone);
+                return matchQ && matchF;
+            });
+
+            const listEl = document.getElementById('itemList');
+            if (filtered.length === 0) {
+                listEl.innerHTML = `<div class="bg-white rounded-xl p-6 text-center text-xs text-slate-400 border border-dashed border-slate-300">Tidak ada barang sesuai filter.</div>`;
+                return;
+            }
+
+            listEl.innerHTML = filtered.map(item => {
+                const isDone = item.phyQty !== null && item.phyQty !== undefined;
+                const diff = isDone ? (item.phyQty - item.sysQty) : 0;
+                const statusBadge = !isDone
+                    ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">Belum SO</span>`
+                    : item.approved
+                        ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Verified</span>`
+                        : `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">Selesai</span>`;
+                const diffHtml = isBlind || !isDone
+                    ? ''
+                    : diff === 0
+                        ? `<span class="text-[10px] font-semibold text-emerald-600">Selisih: 0</span>`
+                        : `<span class="text-[10px] font-semibold text-rose-600">Selisih: ${diff > 0 ? '+' : ''}${diff}</span>`;
+
+                return `
+                    <div onclick="openCountModal('${item.id}')" class="bg-white rounded-xl p-3 border border-slate-200 shadow-sm active:scale-[0.99] transition cursor-pointer">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-1.5 mb-0.5">
+                                    <span class="text-[10px] font-mono font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">${item.sku}</span>
+                                    <span class="text-[10px] text-slate-500 font-medium">${item.subWarehouse || '-'} • ${item.loc || '-'}</span>
+                                </div>
+                                <h4 class="text-xs font-bold text-slate-800 truncate">${item.name}</h4>
+                            </div>
+                            ${statusBadge}
+                        </div>
+                        <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                            <span class="text-slate-500">
+                                ${isBlind ? 'Sistem: <i>Hidden</i>' : `Sistem: <b>${item.sysQty}</b> ${item.unit}`}
+                            </span>
+                            <div class="flex items-center gap-2">
+                                ${diffHtml}
+                                <span class="font-bold ${isDone ? 'text-blue-700' : 'text-slate-400'}">
+                                    Fisik: ${isDone ? `${item.phyQty} ${item.unit}` : '-'}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // ==========================================
+        // COUNT MODAL & KALKULATOR KONVERSI
+        // ==========================================
+        function openCountModal(id) {
+            const staff = getActiveStaff();
+            if (lockedAreas[getCurrentAreaKey()] && !['Checker', 'Supervisor', 'Admin'].includes(staff.role)) {
+                showToast('Area sedang dikunci!');
+                return;
+            }
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+
+            document.getElementById('countItemId').value = item.id;
+            document.getElementById('countSkuBadge').textContent = item.sku;
+            document.getElementById('countItemName').textContent = item.name;
+            document.getElementById('countItemLoc').textContent = `${item.warehouse} • ${item.subWarehouse || '-'} • Area ${item.loc || '-'}`;
+            document.getElementById('countPhyInput').value = item.phyQty !== null ? item.phyQty : '';
+            document.getElementById('countNoteInput').value = item.note || '';
+
+            // Blind Count
+            const sysRow = document.getElementById('countSysQtyRow');
+            if (staff.role === 'Counter') {
+                sysRow.classList.add('hidden');
+            } else {
+                sysRow.classList.remove('hidden');
+                document.getElementById('countSysQty').textContent = `${item.sysQty} ${item.unit}`;
+            }
+
+            // Dropdown Satuan Konversi
+            const uSel = document.getElementById('countUnitSelect');
+            const itemConvs = conversions.filter(c => c.sku === item.sku);
+            uSel.innerHTML = `<option value="${item.unit}|1">${item.unit} (Dasar)</option>` +
+                itemConvs.map(c => `<option value="${c.fromUnit}|${c.factor}">${c.fromUnit} (= ${c.factor} ${c.toUnit})</option>`).join('');
+            updateConversionPreview();
+
+            // Tombol Approve Selisih untuk Checker/Supervisor/Admin
+            const appBtn = document.getElementById('approveDiffBtn');
+            const hasDiff = item.phyQty !== null && item.phyQty !== item.sysQty;
+            if (hasDiff && !item.approved && ['Checker', 'Supervisor', 'Admin'].includes(staff.role)) {
+                appBtn.classList.remove('hidden');
+            } else {
+                appBtn.classList.add('hidden');
+            }
+
+            document.getElementById('countModal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeCountModal() {
+            document.getElementById('countModal').classList.add('hidden');
+        }
+
+        function updateConversionPreview() {
+            const qty = parseFloat(document.getElementById('countPhyInput').value);
+            const [unitName, factorStr] = (document.getElementById('countUnitSelect').value || '|1').split('|');
+            const factor = parseFloat(factorStr) || 1;
+            const pEl = document.getElementById('conversionPreview');
+            if (!isNaN(qty) && factor !== 1) {
+                pEl.textContent = `Konversi otomatis: ${qty} ${unitName} = ${qty * factor} satuan dasar`;
+                pEl.classList.remove('hidden');
+            } else {
+                pEl.classList.add('hidden');
+            }
+        }
+
+        function saveCount(e) {
+            e.preventDefault();
+            const id = document.getElementById('countItemId').value;
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+            const qty = parseFloat(document.getElementById('countPhyInput').value) || 0;
+            const [, factorStr] = (document.getElementById('countUnitSelect').value || '|1').split('|');
+            const factor = parseFloat(factorStr) || 1;
+            item.phyQty = qty * factor;
+            item.note = document.getElementById('countNoteInput').value.trim();
+            item.approved = (item.phyQty === item.sysQty);
+            persistData();
+            closeCountModal();
+            renderItems();
+            showToast(`Hitungan ${item.sku} disimpan (${item.phyQty} ${item.unit})`);
+        }
+
+        function approveItemDiff() {
+            const id = document.getElementById('countItemId').value;
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+            item.approved = true;
+            persistData();
+            closeCountModal();
+            renderItems();
+            showToast(`Selisih ${item.sku} diverifikasi`);
+        }
+
+        // ==========================================
+        // ADD ITEM & SCAN BARCODE
+        // ==========================================
+        function openAddItemModal() {
+            document.getElementById('addItemModal').classList.remove('hidden');
+        }
+        function closeAddItemModal() {
+            document.getElementById('addItemModal').classList.add('hidden');
+        }
+        function addNewManualItem(e) {
+            e.preventDefault();
+            const wh = document.getElementById('mobileWarehouseSelect').value;
+            const sub = document.getElementById('mobileSubWarehouseSelect').value;
+            const sku = document.getElementById('newItemSku').value.trim().toUpperCase();
+            const name = document.getElementById('newItemName').value.trim();
+            const loc = document.getElementById('newItemLoc').value.trim();
+            const unit = document.getElementById('newItemUnit').value.trim();
+            items.unshift({
+                id: `itm-${Date.now()}`,
+                warehouse: wh === 'ALL' ? 'GDG-01' : wh,
+                subWarehouse: sub === 'ALL' ? 'Area A' : sub,
+                sku, name, loc, unit, sysQty: 0, phyQty: null, note: 'Barang temuan', approved: false
+            });
+            persistData();
+            e.target.reset();
+            closeAddItemModal();
+            renderMultiAreaChips();
+            renderItems();
+            showToast(`${sku} ditambahkan`);
+        }
+
+        function openScanModal() {
+            document.getElementById('scanModal').classList.remove('hidden');
+            setTimeout(() => document.getElementById('barcodeInput').focus(), 100);
+        }
+        function closeScanModal() {
+            document.getElementById('scanModal').classList.add('hidden');
+        }
+        function submitBarcodeScan(e) {
+            e.preventDefault();
+            const sku = document.getElementById('barcodeInput').value.trim().toUpperCase();
+            const found = items.find(i => i.sku.toUpperCase() === sku);
+            closeScanModal();
+            document.getElementById('barcodeInput').value = '';
+            if (found) openCountModal(found.id);
+            else showToast(`SKU ${sku} tidak ditemukan`);
+        }
+
+        // ==========================================
+        // LOGIN MODAL
+        // ==========================================
+        function openLoginModal() {
+            const sel = document.getElementById('loginUserSelect');
+            sel.innerHTML = staffList.map(s => `<option value="${s.name}">${s.name} (${s.role})</option>`).join('');
+            sel.value = activeStaffName;
+            document.getElementById('loginModal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+        function handleLogin(e) {
+            e.preventDefault();
+            const name = document.getElementById('loginUserSelect').value;
+            const pin = document.getElementById('loginPinInput').value;
+            const staff = staffList.find(s => s.name === name);
+            if (!staff || (staff.pin || '1234') !== pin) {
+                showToast('PIN salah!');
+                return;
+            }
+            activeStaffName = staff.name;
+            persistData();
+            document.getElementById('loginModal').classList.add('hidden');
+            populateMobileSelects();
+            renderItems();
+            showToast(`Login sebagai ${staff.name}`);
+        }
+
+        // ==========================================
+        // EXPORT CSV
+        // ==========================================
+        function exportCSV() {
+            const headers = ['Gudang', 'SubGudang', 'Area', 'SKU', 'NamaBarang', 'Satuan', 'StokSistem', 'StokFisik', 'Selisih', 'Status'];
+            const rows = items.map(i => [
+                i.warehouse, i.subWarehouse, i.loc, i.sku, `"${i.name}"`, i.unit,
+                i.sysQty, i.phyQty ?? '', i.phyQty !== null ? (i.phyQty - i.sysQty) : '',
+                i.phyQty === null ? 'Belum SO' : (i.approved ? 'Verified' : 'Selesai')
+            ]);
+            const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Hasil_SO_${new Date().toISOString().slice(0, 10)}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('CSV berhasil diexport');
+        }
+
+        // ==========================================
+        // ADMIN PANEL DESKTOP
+        // ==========================================
+        function openAdminPanel() {
+            const staff = getActiveStaff();
+            if (!['Admin', 'Supervisor'].includes(staff.role)) {
+                showToast('Akses khusus Admin / Supervisor');
+                return;
+            }
+            document.getElementById('adminDesktopModal').classList.remove('hidden');
+            switchAdminTab('warehouses');
+            lucide.createIcons();
+        }
+        function closeAdminPanel() {
+            document.getElementById('adminDesktopModal').classList.add('hidden');
+            populateMobileSelects();
+            renderItems();
+        }
+
+        function switchAdminTab(tab) {
+            ['warehouses', 'master', 'stock', 'conversion', 'staff'].forEach(t => {
+                document.getElementById(`admin-tab-${t}`).classList.toggle('hidden', t !== tab);
+                const nav = document.getElementById(`admin-nav-${t}`);
+                nav.className = t === tab
+                    ? 'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold bg-blue-50 text-blue-700 whitespace-nowrap'
+                    : 'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap';
+            });
+            populateAdminWarehouseSelects();
+            if (tab === 'warehouses') renderAdminWarehouses();
+            if (tab === 'master') renderAdminMaster();
+            if (tab === 'stock') renderAdminStock();
+            if (tab === 'conversion') renderAdminConversions();
+            if (tab === 'staff') renderAdminStaff();
+            lucide.createIcons();
+        }
+
+        function populateAdminWarehouseSelects() {
+            const whOpts = warehouses.map(w => `<option value="${w.code}">${w.code} - ${w.name}</option>`).join('');
+            const mf = document.getElementById('adminMasterWarehouseFilter');
+            const sf = document.getElementById('adminStockWarehouseFilter');
+            const sw = document.getElementById('staffWh');
+            if (mf) { const v = mf.value; mf.innerHTML = `<option value="ALL">-- Pilih Gudang Utama --</option>${whOpts}`; if (v) mf.value = v; }
+            if (sf) { const v = sf.value; sf.innerHTML = `<option value="ALL">Semua Gudang</option>${whOpts}`; if (v) sf.value = v; }
+            if (sw) sw.innerHTML = `<option value="ALL">Semua Gudang</option>${whOpts}`;
+        }
+
+        // TAB 1: GUDANG
+        function renderAdminWarehouses() {
+            document.getElementById('adminWarehouseTable').innerHTML = warehouses.map((w, idx) => `
+                <tr class="hover:bg-slate-50">
+                    <td class="px-4 py-3 font-mono text-xs font-bold text-blue-600">${w.code}</td>
+                    <td class="px-4 py-3 font-medium text-slate-800">${w.name}</td>
+                    <td class="px-4 py-3 text-xs text-slate-600">${(w.subAreas || []).join(', ') || '-'}</td>
+                    <td class="px-4 py-3 text-xs text-slate-600">${(w.racks || []).join(', ') || '-'}</td>
+                    <td class="px-4 py-3 text-right">
+                        <button onclick="warehouses.splice(${idx},1); persistData(); renderAdminWarehouses();" class="text-rose-500 hover:text-rose-700 text-xs font-medium">Hapus</button>
+                    </td>
+                </tr>
+            `).join('');
+        }
+        function addWarehouse(e) {
+            e.preventDefault();
+            const code = document.getElementById('whCode').value.trim().toUpperCase();
+            const name = document.getElementById('whName').value.trim();
+            const subAreas = document.getElementById('whSubAreas').value.split(',').map(s => s.trim()).filter(Boolean);
+            const racks = document.getElementById('whRacks').value.split(',').map(s => s.trim()).filter(Boolean);
+            warehouses.push({ code, name, subAreas, racks });
+            persistData();
+            e.target.reset();
+            renderAdminWarehouses();
+            populateAdminWarehouseSelects();
+            showToast(`Gudang ${code} ditambahkan`);
+        }
+
+        // TAB 2: MASTER STOCK
+        function renderAdminMaster() {
+            const wh = document.getElementById('adminMasterWarehouseFilter')?.value || 'ALL';
+            const list = wh === 'ALL' ? masterItems : masterItems.filter(m => m.warehouse === wh);
+            document.getElementById('adminMasterTable').innerHTML = list.map(m => `
+                <tr class="hover:bg-slate-50">
+                    <td class="px-4 py-3 text-xs font-semibold text-slate-600">${m.warehouse}</td>
+                    <td class="px-4 py-3 font-mono text-xs font-bold text-blue-600">${m.sku}</td>
+                    <td class="px-4 py-3 font-medium text-slate-800">${m.name}</td>
+                    <td class="px-4 py-3 text-slate-600">${m.category || '-'}</td>
+                    <td class="px-4 py-3 text-slate-600">${m.unit}</td>
+                    <td class="px-4 py-3 text-right font-bold text-slate-800">${m.qty}</td>
+                </tr>
+            `).join('');
+        }
+        function downloadMasterXLSXTemplate() {
+            if (typeof XLSX === 'undefined') return showToast('Library Excel belum siap');
+            const ws = XLSX.utils.json_to_sheet([
+                { SKU: 'BRG-001', Nama_Barang: 'Kertas HVS A4 80gsm', Kategori: 'ATK', Satuan: 'Rim', Qty: 120 }
+            ]);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'MasterStock');
+            XLSX.writeFile(wb, 'Template_Master_Stock.xlsx');
+            showToast('Template Master Stock .xlsx diunduh');
+        }
+        function handleMasterXLSXUpload(e) {
+            const wh = document.getElementById('adminMasterWarehouseFilter')?.value || 'ALL';
+            if (wh === 'ALL') {
+                e.target.value = '';
+                return showToast('Pilih Gudang Utama terlebih dahulu!');
+            }
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                try {
+                    const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+                    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+                    rows.forEach(r => {
+                        const sku = String(r.SKU || r.sku || '').trim().toUpperCase();
+                        if (!sku) return;
+                        const name = String(r.Nama_Barang || r['Nama Barang'] || sku).trim();
+                        const category = String(r.Kategori || '-').trim();
+                        const unit = String(r.Satuan || 'Pcs').trim();
+                        const qty = parseFloat(r.Qty || 0) || 0;
+                        const ex = masterItems.find(m => m.warehouse === wh && m.sku === sku);
+                        if (ex) { ex.name = name; ex.category = category; ex.unit = unit; ex.qty = qty; }
+                        else masterItems.push({ warehouse: wh, sku, name, category, unit, qty });
+                    });
+                    persistData();
+                    renderAdminMaster();
+                    showToast(`Master stock ${wh} berhasil diupload`);
+                } catch { showToast('Gagal membaca file Excel'); }
+                finally { e.target.value = ''; }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // TAB 3: DATA STOCK PER AREA
+        function renderAdminStock() {
+            const selWh = document.getElementById('adminStockWarehouseFilter')?.value || 'ALL';
+            const filtered = selWh === 'ALL' ? items : items.filter(i => (i.warehouse || 'GDG-01') === selWh);
+            document.getElementById('adminStockCount').textContent = filtered.length;
+            document.getElementById('adminStockTable').innerHTML = filtered.map(i => `
+                <tr class="hover:bg-slate-50">
+                    <td class="px-4 py-3 font-mono text-xs font-semibold text-blue-600">${i.sku}</td>
+                    <td class="px-4 py-3 font-medium text-slate-800">${i.name}</td>
+                    <td class="px-4 py-3 text-slate-600">${i.loc || '-'}</td>
+                    <td class="px-4 py-3 text-slate-500">${i.subWarehouse || '-'}</td>
+                    <td class="px-4 py-3 text-right font-semibold text-slate-700">${i.phyQty !== null ? i.phyQty : '-'}</td>
+                    <td class="px-4 py-3 text-right">
+                        <button onclick="items=items.filter(x=>x.id!=='${i.id}'); persistData(); renderAdminStock();" class="text-rose-500 hover:text-rose-700 text-xs font-medium">Hapus</button>
+                    </td>
+                </tr>
+            `).join('');
+            renderAdminAreaProgress(filtered);
+            document.getElementById('gdriveFolderUrlInput').value = gdriveFolderUrl;
+            document.getElementById('masterHistoryCount').textContent = masterHistory.length;
+        }
+        function renderAdminAreaProgress(scopedItems) {
+            const el = document.getElementById('adminAreaProgressList');
+            const map = {};
+            scopedItems.forEach(i => {
+                const a = i.loc || 'Tanpa Area';
+                if (!map[a]) map[a] = { total: 0, done: 0 };
+                map[a].total++;
+                if (i.phyQty !== null && i.phyQty !== undefined) map[a].done++;
+            });
+            const entries = Object.entries(map);
+            el.innerHTML = entries.length === 0 ? `<p class="text-xs text-slate-400">Belum ada data area.</p>` :
+                entries.map(([a, s]) => {
+                    const pct = s.total > 0 ? Math.round((s.done / s.total) * 100) : 0;
+                    return `<div><div class="flex justify-between text-[11px] mb-0.5"><span class="font-semibold text-slate-700">${a}</span><span class="text-slate-500">${s.done}/${s.total} (${pct}%)</span></div><div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden"><div class="h-full ${pct === 100 ? 'bg-emerald-500' : 'bg-blue-500'} rounded-full" style="width:${pct}%"></div></div></div>`;
+                }).join('');
+        }
+        function saveGdriveFolderUrl() {
+            gdriveFolderUrl = document.getElementById('gdriveFolderUrlInput').value.trim();
+            persistData();
+            showToast('Link folder Google Drive disimpan');
+        }
+        function openGdriveFolder() {
+            if (!gdriveFolderUrl) return showToast('Simpan URL folder Google Drive dahulu');
+            window.open(gdriveFolderUrl, '_blank', 'noopener,noreferrer');
+        }
+        function exportMasterStockArchive() {
+            if (typeof XLSX === 'undefined') return showToast('Library Excel belum siap');
+            const now = new Date();
+            const filename = `Histori_Master_Stock_${now.toISOString().slice(0, 19).replace(/[:T]/g, '-')}.xlsx`;
+            const ws = XLSX.utils.json_to_sheet(masterItems.map(m => ({ ...m, Tanggal_Arsip: now.toLocaleString('id-ID') })));
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'MasterStock');
+            XLSX.writeFile(wb, filename);
+            masterHistory.unshift({ filename, timestamp: now.toLocaleString('id-ID'), totalItems: masterItems.length });
+            persistData();
+            document.getElementById('masterHistoryCount').textContent = masterHistory.length;
+            showToast(`Arsip ${filename} diunduh`);
+        }
+        function downloadXLSXTemplate() {
+            if (typeof XLSX === 'undefined') return showToast('Library Excel belum siap');
+            const ws = XLSX.utils.json_to_sheet([{ SKU: 'BRG-001', Nama_Barang: 'Kertas HVS A4 80gsm', Area: 'A-01', Sub_Gudang: 'Area A' }]);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'DataStock');
+            XLSX.writeFile(wb, 'Template_Data_Stock_Area.xlsx');
+            showToast('Template Data Stock .xlsx diunduh');
+        }
+        function handleXLSXUpload(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const selWh = document.getElementById('adminStockWarehouseFilter')?.value || 'GDG-01';
+            const warehouse = selWh === 'ALL' ? 'GDG-01' : selWh;
+            const mode = document.getElementById('adminStockUploadMode')?.value || 'update';
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                try {
+                    const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+                    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+                    if (mode === 'replace') items = items.filter(i => (i.warehouse || 'GDG-01') !== warehouse);
+                    let count = 0;
+                    rows.forEach((row, idx) => {
+                        const sku = String(row.SKU || row.sku || '').trim().toUpperCase();
+                        const name = String(row.Nama_Barang || row['Nama Barang'] || sku).trim();
+                        const area = String(row.Area || row.area || '-').trim();
+                        const subWarehouse = String(row.Sub_Gudang || row['Sub Gudang'] || area).trim();
+                        if (!sku) return;
+                        const ex = items.find(i => i.warehouse === warehouse && i.sku === sku && i.loc === area);
+                        if (ex) { ex.name = name; ex.subWarehouse = subWarehouse; }
+                        else {
+                            const m = masterItems.find(x => x.sku === sku);
+                            items.push({ id: `stk-${Date.now()}-${idx}`, warehouse, subWarehouse, sku, name, loc: area, unit: m ? m.unit : 'Pcs', sysQty: m ? m.qty : 0, phyQty: null, note: '', approved: false });
+                        }
+                        count++;
+                    });
+                    persistData();
+                    renderAdminStock();
+                    showToast(`${count} data stock berhasil diupload`);
+                } catch { showToast('Gagal membaca file Excel'); }
+                finally { e.target.value = ''; }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // TAB 4: MASTER KONVERSI
+        function renderAdminConversions() {
+            document.getElementById('adminConversionCount').textContent = conversions.length;
+            document.getElementById('adminConversionTable').innerHTML = conversions.map((c, idx) => `
+                <tr class="hover:bg-slate-50">
+                    <td class="px-4 py-3 font-mono text-xs font-semibold text-blue-600">${c.sku}</td>
+                    <td class="px-4 py-3 text-slate-700">${c.fromUnit}</td>
+                    <td class="px-4 py-3 text-slate-700">${c.toUnit}</td>
+                    <td class="px-4 py-3 text-right font-semibold text-slate-800">${c.factor}</td>
+                    <td class="px-4 py-3 text-right">
+                        <button onclick="conversions.splice(${idx},1); persistData(); renderAdminConversions();" class="text-rose-500 hover:text-rose-700 text-xs font-medium">Hapus</button>
+                    </td>
+                </tr>
+            `).join('');
+        }
+        function addConversionItem(e) {
+            e.preventDefault();
+            conversions.push({
+                sku: document.getElementById('convSku').value.trim().toUpperCase(),
+                fromUnit: document.getElementById('convFromUnit').value.trim(),
+                toUnit: document.getElementById('convToUnit').value.trim(),
+                factor: parseFloat(document.getElementById('convFactor').value) || 1
+            });
+            persistData();
+            e.target.reset();
+            renderAdminConversions();
+            showToast('Konversi ditambahkan');
+        }
+        function downloadConversionXLSXTemplate() {
+            if (typeof XLSX === 'undefined') return showToast('Library Excel belum siap');
+            const ws = XLSX.utils.json_to_sheet([{ SKU: 'BRG-001', Satuan_Asal: 'Dus', Satuan_Tujuan: 'Rim', Faktor_Konversi: 5 }]);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'MasterKonversi');
+            XLSX.writeFile(wb, 'Template_Master_Konversi.xlsx');
+        }
+        function handleConversionXLSXUpload(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                try {
+                    const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+                    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+                    rows.forEach(r => {
+                        const sku = String(r.SKU || '').trim().toUpperCase();
+                        const fromUnit = String(r.Satuan_Asal || '').trim();
+                        const toUnit = String(r.Satuan_Tujuan || '').trim();
+                        const factor = parseFloat(r.Faktor_Konversi || 1) || 1;
+                        if (sku && fromUnit && toUnit) conversions.push({ sku, fromUnit, toUnit, factor });
+                    });
+                    persistData();
+                    renderAdminConversions();
+                    showToast('Master konversi diupload');
+                } catch { showToast('Gagal membaca Excel konversi'); }
+                finally { e.target.value = ''; }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // TAB 5: STAF SO
+        function renderAdminStaff() {
+            document.getElementById('adminStaffTable').innerHTML = staffList.map((s, idx) => `
+                <tr class="hover:bg-slate-50">
+                    <td class="px-4 py-3 font-medium text-slate-800">${s.name}</td>
+                    <td class="px-4 py-3 text-xs font-semibold text-blue-700">${s.role}</td>
+                    <td class="px-4 py-3 text-xs text-slate-600">${s.warehouse}</td>
+                    <td class="px-4 py-3 font-mono text-xs text-slate-500">${s.pin || '1234'}</td>
+                    <td class="px-4 py-3 text-right">
+                        <button onclick="staffList.splice(${idx},1); persistData(); renderAdminStaff();" class="text-rose-500 hover:text-rose-700 text-xs font-medium">Hapus</button>
+                    </td>
+                </tr>
+            `).join('');
+        }
+        function addStaff(e) {
+            e.preventDefault();
+            staffList.push({
+                id: `stf-${Date.now()}`,
+                name: document.getElementById('staffName').value.trim(),
+                role: document.getElementById('staffRole').value,
+                warehouse: document.getElementById('staffWh').value,
+                pin: document.getElementById('staffPin').value.trim() || '1234'
+            });
+            persistData();
+            e.target.reset();
+            renderAdminStaff();
+            showToast('Staf ditambahkan');
+        }
+
+        // INIT
+        window.onload = function () {
+            updateClock();
+            setInterval(updateClock, 30000);
+            populateMobileSelects();
+            renderItems();
+            lucide.createIcons();
+        };
+    </script>
+</body>
+</html>
