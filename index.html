@@ -94,7 +94,7 @@
                                 <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Lokal
                             </span>
                         </div>
-                        <p id="headerUserInfo" class="text-[11px] text-blue-100 mt-1 truncate">Belum login</p>
+                        <p id="headerUserInfo" class="text-[11px] text-blue-100 mt-1 truncate">Memuat...</p>
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
                         <button onclick="openAdminPanel()" id="btnOpenAdmin" class="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition" title="Pengaturan Admin">
@@ -121,20 +121,17 @@
                     </button>
                 </div>
 
-                <!-- Navigasi Sub-View (4 kolom rata) -->
-                <div class="grid grid-cols-4 gap-1 bg-blue-900/40 p-1 rounded-xl text-[10px] font-semibold">
+                <!-- Navigasi Sub-View (3 kolom rata: Audit Log ada di Pengaturan) -->
+                <div class="grid grid-cols-3 gap-1 bg-blue-900/40 p-1 rounded-xl text-[10px] font-semibold">
                     <button onclick="switchMobileView('DASHBOARD')" id="mview-DASHBOARD" class="py-1.5 px-1 rounded-lg text-blue-100 hover:bg-white/10 transition flex items-center justify-center gap-1 whitespace-nowrap">
-                        <i data-lucide="layout-dashboard" class="w-3.5 h-3.5 shrink-0"></i><span>Dash</span>
+                        <i data-lucide="layout-dashboard" class="w-3.5 h-3.5 shrink-0"></i><span>Dashboard</span>
                     </button>
                     <button onclick="switchMobileView('FORM_SO')" id="mview-FORM_SO" class="py-1.5 px-1 rounded-lg bg-white text-blue-700 transition flex items-center justify-center gap-1 whitespace-nowrap">
-                        <i data-lucide="clipboard-check" class="w-3.5 h-3.5 shrink-0"></i><span>SO</span>
+                        <i data-lucide="clipboard-check" class="w-3.5 h-3.5 shrink-0"></i><span>Form SO</span>
                     </button>
                     <button onclick="switchMobileView('VARIANT')" id="mview-VARIANT" class="py-1.5 px-1 rounded-lg text-blue-100 hover:bg-white/10 transition flex items-center justify-center gap-1 whitespace-nowrap">
                         <i data-lucide="alert-triangle" class="w-3.5 h-3.5 shrink-0"></i><span>Variant</span>
                         <span id="variantBadgeCount" class="px-1 rounded-full bg-rose-500 text-white text-[9px] leading-tight">0</span>
-                    </button>
-                    <button onclick="switchMobileView('AUDIT')" id="mview-AUDIT" class="py-1.5 px-1 rounded-lg text-blue-100 hover:bg-white/10 transition flex items-center justify-center gap-1 whitespace-nowrap">
-                        <i data-lucide="history" class="w-3.5 h-3.5 shrink-0"></i><span>Audit</span>
                     </button>
                 </div>
             </header>
@@ -142,7 +139,7 @@
             <!-- MAIN CONTENT -->
             <main class="app-main" id="mainScrollArea">
                 <!-- VIEW: DASHBOARD -->
-                <section id="view-DASHBOARD" class="hidden space-y-3">
+                <section id="view-DASHBOARD" class="hidden space-y-3 pb-4">
                     <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm">
                         <div class="flex items-center justify-between mb-2">
                             <h2 class="text-sm font-bold text-slate-800">Ringkasan Progres SO</h2>
@@ -229,18 +226,6 @@
                     </div>
                     <div id="variantListContainer" class="space-y-2 pb-16"></div>
                 </section>
-
-                <!-- VIEW: AUDIT LOG -->
-                <section id="view-AUDIT" class="hidden space-y-2.5">
-                    <div class="bg-white border border-slate-200 rounded-xl p-3 flex items-center justify-between">
-                        <div>
-                            <h2 class="text-xs font-bold text-slate-800">Audit Log & Riwayat Hitungan</h2>
-                            <p class="text-[10px] text-slate-500">Mencatat input fisik, recheck, dan verifikasi</p>
-                        </div>
-                        <span id="auditCountBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">0 log</span>
-                    </div>
-                    <div id="auditLogContainer" class="space-y-2 pb-16"></div>
-                </section>
             </main>
 
             <!-- FAB Tambah Barang Temuan Manual -->
@@ -248,8 +233,8 @@
                 <i data-lucide="plus" class="w-6 h-6"></i>
             </button>
 
-            <!-- BOTTOM NAV BAR (6 kolom simetris) -->
-            <nav class="app-nav bg-white border-t border-slate-200 px-1.5 py-2 grid grid-cols-6 gap-0.5 z-10">
+            <!-- BOTTOM NAV BAR (5 kolom simetris) -->
+            <nav class="app-nav bg-white border-t border-slate-200 px-1.5 py-2 grid grid-cols-5 gap-0.5 z-10">
                 <button onclick="setMobileFilter('ALL')" id="nav-ALL" class="flex flex-col items-center justify-center gap-0.5 text-blue-600 text-[10px] font-semibold py-1 rounded-lg">
                     <i data-lucide="package" class="w-4 h-4"></i><span>Semua</span>
                 </button>
@@ -261,9 +246,6 @@
                 </button>
                 <button onclick="setMobileFilter('VARIANT')" id="nav-VARIANT" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 text-[10px] font-medium py-1 rounded-lg">
                     <i data-lucide="alert-triangle" class="w-4 h-4"></i><span>Variant</span>
-                </button>
-                <button onclick="switchMobileView('AUDIT')" id="nav-AUDIT" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 text-[10px] font-medium py-1 rounded-lg">
-                    <i data-lucide="history" class="w-4 h-4"></i><span>Audit</span>
                 </button>
                 <button onclick="exportCSV()" id="nav-EXPORT" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 hover:text-emerald-600 text-[10px] font-medium py-1 rounded-lg">
                     <i data-lucide="download" class="w-4 h-4"></i><span>Export</span>
@@ -416,23 +398,27 @@
                 </div>
             </div>
 
-            <!-- MODAL: PANEL ADMIN (Role Akses & Reset PIN) -->
-            <div id="adminModal" class="hidden fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                <div class="bg-white w-full max-w-md rounded-2xl p-5 shadow-2xl space-y-3 max-h-[85vh] flex flex-col">
-                    <div class="flex items-center justify-between">
-                        <h3 class="text-sm font-extrabold text-slate-800">Pengaturan Admin & Role Akses</h3>
-                        <button onclick="closeAdminPanel()" class="text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
-                    </div>
-                    <div class="overflow-y-auto space-y-4 flex-1 pr-1">
+            <!-- MODAL: PANEL ADMIN / PENGATURAN LENGKAP -->
+            <div id="adminModal" class="hidden fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-4">
+                <div class="bg-white w-full max-w-3xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
+                    <div class="flex items-center justify-between px-4 py-3 border-b border-slate-200 bg-slate-50">
                         <div>
-                            <h4 class="text-xs font-bold text-slate-700 mb-2">Daftar User & Reset PIN (default: 1234)</h4>
-                            <div id="adminUserList" class="space-y-1.5"></div>
+                            <h3 class="text-sm font-extrabold text-slate-800">Pengaturan & Panel Admin</h3>
+                            <p class="text-[11px] text-slate-500">Gudang, Master Stock, Data Stock, Konversi, Staf, Role Akses & Audit Log</p>
                         </div>
-                        <div>
-                            <h4 class="text-xs font-bold text-slate-700 mb-2">Matriks Role Akses Menu</h4>
-                            <div id="adminRoleMatrix" class="overflow-x-auto"></div>
-                        </div>
+                        <button onclick="closeAdminPanel()" class="text-slate-400 hover:text-slate-700 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
                     </div>
+                    <!-- Tab Bar Pengaturan -->
+                    <div class="flex items-center gap-1 overflow-x-auto no-scrollbar px-3 py-2 border-b border-slate-200 bg-white text-[11px] font-bold">
+                        <button onclick="switchAdminTab('GUDANG')" id="atab-GUDANG" class="px-3 py-1.5 rounded-lg whitespace-nowrap bg-blue-600 text-white">List Gudang</button>
+                        <button onclick="switchAdminTab('MASTER')" id="atab-MASTER" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Master Stock</button>
+                        <button onclick="switchAdminTab('DATA_SO')" id="atab-DATA_SO" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Data Stock (.xlsx)</button>
+                        <button onclick="switchAdminTab('KONVERSI')" id="atab-KONVERSI" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Konversi</button>
+                        <button onclick="switchAdminTab('USERS')" id="atab-USERS" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Staf & PIN</button>
+                        <button onclick="switchAdminTab('ROLES')" id="atab-ROLES" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Role Akses</button>
+                        <button onclick="switchAdminTab('AUDIT')" id="atab-AUDIT" class="px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100">Audit Log</button>
+                    </div>
+                    <div id="adminTabContent" class="p-4 overflow-y-auto flex-1 space-y-3 bg-slate-50/60"></div>
                 </div>
             </div>
         </div>
@@ -460,6 +446,9 @@
                 Checker:    { dashboard: true, formSo: true, barcode: true, variant: true, audit: true, settings: false },
                 Counter:    { dashboard: true, formSo: true, barcode: true, variant: false, audit: true, settings: false }
             },
+            masterStock: [],
+            conversions: [],
+            driveUrl: '',
             activeSessionId: 'PCL-2026-12-19',
             sessions: {
                 'PCL-2026-12-19': {
@@ -495,15 +484,13 @@
         let selectedSubWarehouse = 'ALL';
         let selectedAreas = [];
         let activeCountItemId = null;
+        let currentAdminTab = 'GUDANG';
         let barcodeStream = null;
         let barcodeScanTimer = null;
 
         function getTodayStr() {
             const d = new Date();
-            const y = d.getFullYear();
-            const m = String(d.getMonth() + 1).padStart(2, '0');
-            const day = String(d.getDate()).padStart(2, '0');
-            return `${y}-${m}-${day}`;
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         }
 
         function getActiveSession() {
@@ -519,7 +506,13 @@
         }
 
         function getPerms() {
-            return appState.rolePermissions[currentUser.role] || appState.rolePermissions.Counter;
+            return appState.rolePermissions[currentUser?.role] || appState.rolePermissions.Counter;
+        }
+
+        function getStatusBadgeClass(status) {
+            if (status === 'Variant') return 'bg-rose-100 text-rose-700';
+            if (status === 'Verified' || status === 'Balance') return 'bg-emerald-100 text-emerald-700';
+            return 'bg-amber-100 text-amber-700';
         }
 
         function showToast(msg) {
@@ -532,9 +525,7 @@
 
         function notifyCloudChange() {
             try {
-                if (typeof window.pushCloudState === 'function') {
-                    window.pushCloudState();
-                }
+                if (typeof window.pushCloudState === 'function') window.pushCloudState();
             } catch (e) {
                 console.warn(e);
             }
@@ -544,9 +535,79 @@
             return appState;
         };
 
+        /**
+         * Migrasi otomatis dari format data lama (payload.users / payload.items / payload.warehouses)
+         * ke format baru berbasis sessions, tanpa menghapus data/field lama apa pun.
+         */
+        function migrateLegacyPayload(raw) {
+            if (!raw || typeof raw !== 'object') return raw;
+            const migrated = { ...DEFAULT_STATE, ...raw };
+
+            if (Array.isArray(raw.warehouses) && raw.warehouses.length > 0) {
+                migrated.warehouses = raw.warehouses.map(w => ({
+                    code: w.code || w.id || 'PCL',
+                    name: w.name || w.nama || w.code || 'Gudang',
+                    subWarehouses: Array.isArray(w.subWarehouses) ? w.subWarehouses : (Array.isArray(w.subs) ? w.subs : ['Sub A']),
+                    areas: Array.isArray(w.areas) ? w.areas : (Array.isArray(w.racks) ? w.racks : ['A-01'])
+                }));
+            }
+
+            if (Array.isArray(raw.users) && raw.users.length > 0) {
+                migrated.users = raw.users.map(u => ({
+                    ...u,
+                    id: u.id || ('u-' + Math.random().toString(36).slice(2, 7)),
+                    name: u.name || 'User',
+                    role: u.role || 'Counter',
+                    warehouseCode: u.warehouseCode || u.warehouse || (migrated.warehouses[0]?.code || 'PCL'),
+                    pin: u.pin ? String(u.pin) : '1234',
+                    mustChangePin: typeof u.mustChangePin === 'boolean' ? u.mustChangePin : false
+                }));
+            }
+
+            if (!migrated.rolePermissions || typeof migrated.rolePermissions !== 'object') {
+                migrated.rolePermissions = structuredClone(DEFAULT_STATE.rolePermissions);
+            }
+
+            if (!raw.sessions || typeof raw.sessions !== 'object' || Object.keys(raw.sessions).length === 0) {
+                const defaultWh = migrated.warehouses[0]?.code || 'PCL';
+                const sessionId = raw.activeSessionId || `${defaultWh}-${getTodayStr()}`;
+                const legacyItems = Array.isArray(raw.items) ? raw.items : [];
+                const legacyLogs = Array.isArray(raw.auditLogs) ? raw.auditLogs : [];
+
+                const normalizedItems = legacyItems.map((it, idx) => ({
+                    ...it,
+                    id: it.id || ('it-' + idx),
+                    sku: it.sku || it.kode || `SKU-${idx + 1}`,
+                    name: it.name || it.nama || it.namaBarang || 'Barang',
+                    warehouseCode: it.warehouseCode || it.warehouse || defaultWh,
+                    subWarehouse: it.subWarehouse || it.sub_gudang || 'Sub A',
+                    area: it.area || 'A-01',
+                    unit: it.unit || it.satuan || 'Pcs',
+                    sysQty: Number(it.sysQty ?? it.systemQty ?? it.qty ?? 0),
+                    physQty: (it.physQty !== undefined && it.physQty !== null && it.physQty !== '') ? Number(it.physQty) : null,
+                    status: it.status === 'Variant / Recheck' ? 'Variant' : (it.status || 'Belum SO'),
+                    note: it.note || ''
+                }));
+
+                migrated.sessions = {
+                    [sessionId]: {
+                        warehouseCode: defaultWh,
+                        createdAt: new Date().toISOString(),
+                        items: normalizedItems,
+                        auditLogs: legacyLogs
+                    }
+                };
+                migrated.activeSessionId = sessionId;
+            }
+
+            return migrated;
+        }
+
         window.applyCloudState = function (payload) {
-            if (!payload || typeof payload !== 'object' || !payload.sessions) return;
-            appState = payload;
+            if (!payload || typeof payload !== 'object' || Object.keys(payload).length === 0) return;
+            appState = migrateLegacyPayload(payload);
+            const matchedUser = appState.users.find(u => u.id === currentUser?.id);
+            currentUser = matchedUser || appState.users[0] || currentUser;
             renderAll();
         };
 
@@ -597,7 +658,7 @@
             ).join('');
 
             const session = getActiveSession();
-            const variantCount = session.items.filter(i => i.status === 'Variant').length;
+            const variantCount = (session.items || []).filter(i => i.status === 'Variant').length;
             document.getElementById('variantBadgeCount').textContent = variantCount;
         }
 
@@ -608,7 +669,7 @@
                 return;
             }
             currentView = view;
-            ['DASHBOARD', 'FORM_SO', 'VARIANT', 'AUDIT'].forEach(v => {
+            ['DASHBOARD', 'FORM_SO', 'VARIANT'].forEach(v => {
                 document.getElementById(`view-${v}`).classList.toggle('hidden', v !== view);
                 const btn = document.getElementById(`mview-${v}`);
                 if (btn) {
@@ -627,86 +688,38 @@
                 return;
             }
             currentFilter = filter;
-            switchMobileView('FORM_SO');
-            ['ALL', 'PENDING'].forEach(k => {
-                const el = document.getElementById(`nav-${k}`);
+            ['ALL', 'PENDING', 'VARIANT'].forEach(f => {
+                const el = document.getElementById(`nav-${f}`);
                 if (!el) return;
-                el.className = k === filter
+                const active = f === filter && currentView === 'FORM_SO';
+                el.className = active
                     ? 'flex flex-col items-center justify-center gap-0.5 text-blue-600 text-[10px] font-semibold py-1 rounded-lg'
                     : 'flex flex-col items-center justify-center gap-0.5 text-slate-400 text-[10px] font-medium py-1 rounded-lg';
             });
+            if (currentView !== 'FORM_SO') switchMobileView('FORM_SO');
+            else renderItemList();
         }
 
-        function getFilteredItems(forVariantTab = false) {
+        function getFilteredItems() {
             const session = getActiveSession();
             const q = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
-            return session.items.filter(item => {
+            return (session.items || []).filter(item => {
+                // Counter tidak boleh melihat barang berstatus Variant
+                if (currentUser.role === 'Counter' && item.status === 'Variant') return false;
                 if (selectedSubWarehouse !== 'ALL' && item.subWarehouse !== selectedSubWarehouse) return false;
                 if (selectedAreas.length > 0 && !selectedAreas.includes(item.area)) return false;
-
-                if (forVariantTab) return item.status === 'Variant';
-
-                // Role Counter tidak boleh melihat item berstatus Variant
-                if (currentUser.role === 'Counter' && item.status === 'Variant') return false;
                 if (currentFilter === 'PENDING' && item.status !== 'Belum SO') return false;
-                if (q && !(`${item.name} ${item.area} ${item.subWarehouse}`).toLowerCase().includes(q)) return false;
+                if (q && !(item.name || '').toLowerCase().includes(q) && !(item.area || '').toLowerCase().includes(q)) return false;
                 return true;
             });
         }
 
-        function getStatusBadgeClass(status) {
-            if (status === 'Verified' || status === 'Balance') return 'bg-emerald-100 text-emerald-700';
-            if (status === 'Variant') return 'bg-rose-100 text-rose-700';
-            return 'bg-amber-100 text-amber-700';
-        }
-
-        function renderItemList() {
-            const items = getFilteredItems(false);
-            const dropdown = document.getElementById('mobileItemDropdown');
-            dropdown.innerHTML = `<option value="">-- Pilih Nama Barang (${items.length}) --</option>` +
-                items.map(i => `<option value="${i.id}">${i.name}</option>`).join('');
-
-            const container = document.getElementById('itemListContainer');
-            if (items.length === 0) {
-                container.innerHTML = `<div class="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-xs text-slate-400">Tidak ada barang pada filter ini.</div>`;
-                return;
-            }
-            // Tanpa SKU dan tanpa nilai Fisik/Sistem/Selisih — cukup Nama Barang, Lokasi, dan Status
-            container.innerHTML = items.map(item => `
-                <button onclick="openCountModal('${item.id}')" class="w-full text-left bg-white hover:bg-blue-50/40 border border-slate-200 rounded-2xl p-3 shadow-sm transition flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                        <p class="text-xs font-bold text-slate-800 truncate">${item.name}</p>
-                        <p class="text-[11px] text-slate-500 mt-0.5">${item.subWarehouse} • Area ${item.area}</p>
-                    </div>
-                    <span class="shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-full ${getStatusBadgeClass(item.status)}">${item.status}</span>
-                </button>
-            `).join('');
-        }
-
-        function renderVariantList() {
-            const items = getFilteredItems(true);
-            const container = document.getElementById('variantListContainer');
-            if (items.length === 0) {
-                container.innerHTML = `<div class="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-xs text-slate-400">Tidak ada barang berstatus Variant.</div>`;
-                return;
-            }
-            container.innerHTML = items.map(item => `
-                <button onclick="openCountModal('${item.id}')" class="w-full text-left bg-white hover:bg-rose-50/40 border border-rose-200 rounded-2xl p-3 shadow-sm transition flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                        <p class="text-xs font-bold text-slate-800 truncate">${item.name}</p>
-                        <p class="text-[11px] text-slate-500 mt-0.5">${item.subWarehouse} • Area ${item.area}</p>
-                    </div>
-                    <span class="shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700">Variant</span>
-                </button>
-            `).join('');
-        }
-
         function renderDashboard() {
-            const session = getActiveSession();
-            const total = session.items.length;
-            const pending = session.items.filter(i => i.status === 'Belum SO').length;
-            const variant = session.items.filter(i => i.status === 'Variant').length;
-            const verified = session.items.filter(i => i.status === 'Verified' || i.status === 'Balance').length;
+            const items = getActiveSession().items || [];
+            const total = items.length;
+            const pending = items.filter(i => i.status === 'Belum SO').length;
+            const variant = items.filter(i => i.status === 'Variant').length;
+            const verified = items.filter(i => i.status === 'Verified' || i.status === 'Balance').length;
             const done = total - pending;
             const pct = total > 0 ? Math.round((done / total) * 100) : 0;
 
@@ -719,36 +732,187 @@
             document.getElementById('statVerified').textContent = verified;
         }
 
-        function renderAuditLogs() {
-            const logs = [...(getActiveSession().auditLogs || [])].reverse();
-            document.getElementById('auditCountBadge').textContent = `${logs.length} log`;
-            const container = document.getElementById('auditLogContainer');
-            if (logs.length === 0) {
-                container.innerHTML = `<div class="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-xs text-slate-400">Belum ada riwayat aktivitas pada sesi ini.</div>`;
+        function renderItemDropdown() {
+            const sel = document.getElementById('mobileItemDropdown');
+            const items = getFilteredItems();
+            sel.innerHTML = `<option value="">-- Pilih Nama Barang (${items.length}) --</option>` +
+                items.map(i => `<option value="${i.id}">${i.name}</option>`).join('');
+        }
+
+        function renderItemList() {
+            const container = document.getElementById('itemListContainer');
+            const items = getFilteredItems();
+            const areaText = (selectedSubWarehouse === 'ALL' ? 'Semua Sub Gudang' : selectedSubWarehouse) +
+                ' • ' + (selectedAreas.length === 0 ? 'Semua Area' : selectedAreas.join(', '));
+            document.getElementById('activeAreaLabel').textContent = areaText;
+
+            if (items.length === 0) {
+                container.innerHTML = `<div class="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-xs text-slate-400">Tidak ada barang pada filter ini.</div>`;
                 return;
             }
-            container.innerHTML = logs.map(l => `
-                <div class="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm">
-                    <div class="flex items-center justify-between gap-2 mb-1">
-                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">${l.action}</span>
-                        <span class="text-[10px] text-slate-400">${l.time}</span>
+            // Tanpa SKU & Tanpa angka Fisik/Sistem/Selisih pada kartu list
+            container.innerHTML = items.map(item => `
+                <button onclick="openCountModal('${item.id}')" class="w-full text-left bg-white hover:bg-blue-50/40 rounded-2xl p-3 border border-slate-200 shadow-sm transition flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <p class="text-xs font-extrabold text-slate-800 truncate">${item.name}</p>
+                        <p class="text-[11px] text-slate-500 mt-0.5 truncate">${item.subWarehouse} • Area ${item.area}</p>
                     </div>
-                    <p class="text-xs font-bold text-slate-800">${l.itemName}</p>
-                    <p class="text-[11px] text-slate-500 mt-0.5">${l.user} (${l.role}) — ${l.detail}</p>
-                </div>
+                    <span class="shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-full ${getStatusBadgeClass(item.status)}">${item.status}</span>
+                </button>
+            `).join('');
+        }
+
+        function renderVariantList() {
+            const container = document.getElementById('variantListContainer');
+            const items = (getActiveSession().items || []).filter(i => i.status === 'Variant');
+            if (items.length === 0) {
+                container.innerHTML = `<div class="bg-white border border-dashed border-emerald-300 rounded-2xl p-6 text-center text-xs text-emerald-600 font-semibold">Semua stok sudah balance / terverifikasi.</div>`;
+                return;
+            }
+            container.innerHTML = items.map(item => `
+                <button onclick="openCountModal('${item.id}')" class="w-full text-left bg-white hover:bg-rose-50/40 rounded-2xl p-3 border border-rose-200 shadow-sm transition flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <p class="text-xs font-extrabold text-slate-800 truncate">${item.name}</p>
+                        <p class="text-[11px] text-slate-500 mt-0.5 truncate">${item.subWarehouse} • Area ${item.area}</p>
+                    </div>
+                    <span class="shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700">Variant</span>
+                </button>
             `).join('');
         }
 
         function renderAll() {
             renderHeader();
             renderDashboard();
+            renderItemDropdown();
             renderItemList();
             renderVariantList();
-            renderAuditLogs();
-            const areaTxt = selectedAreas.length > 0 ? selectedAreas.join(', ') : 'Semua Area';
-            const subTxt = selectedSubWarehouse === 'ALL' ? 'Semua Sub' : selectedSubWarehouse;
-            document.getElementById('activeAreaLabel').textContent = `${subTxt} • ${areaTxt}`;
-            lucide.createIcons();
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        // PANEL ADMIN & PENGATURAN LENGKAP (Termasuk Audit Log)
+        function openAdminPanel(defaultTab) {
+            if (defaultTab) currentAdminTab = defaultTab;
+            switchAdminTab(currentAdminTab);
+            document.getElementById('adminModal').classList.remove('hidden');
+        }
+
+        function closeAdminPanel() {
+            document.getElementById('adminModal').classList.add('hidden');
+        }
+
+        function switchAdminTab(tab) {
+            currentAdminTab = tab;
+            ['GUDANG', 'MASTER', 'DATA_SO', 'KONVERSI', 'USERS', 'ROLES', 'AUDIT'].forEach(t => {
+                const btn = document.getElementById(`atab-${t}`);
+                if (!btn) return;
+                btn.className = t === tab
+                    ? 'px-3 py-1.5 rounded-lg whitespace-nowrap bg-blue-600 text-white'
+                    : 'px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-600 hover:bg-slate-100';
+            });
+            renderAdminTabContent();
+        }
+
+        function renderAdminTabContent() {
+            const box = document.getElementById('adminTabContent');
+            if (!box) return;
+
+            if (currentAdminTab === 'GUDANG') {
+                box.innerHTML = appState.warehouses.map(w => `
+                    <div class="bg-white border border-slate-200 rounded-xl p-3">
+                        <p class="text-xs font-extrabold text-slate-800">${w.code} — ${w.name}</p>
+                        <p class="text-[11px] text-slate-500 mt-1"><b>Sub Gudang:</b> ${(w.subWarehouses || []).join(', ')}</p>
+                        <p class="text-[11px] text-slate-500 mt-0.5"><b>Area/Rak:</b> ${(w.areas || []).join(', ')}</p>
+                    </div>
+                `).join('');
+            } else if (currentAdminTab === 'MASTER') {
+                const ms = appState.masterStock || [];
+                box.innerHTML = `
+                    <div class="bg-white border border-slate-200 rounded-xl p-3 text-xs text-slate-600">
+                        Total <b>${ms.length}</b> item Master Stock tersimpan di database.
+                    </div>
+                    <div class="space-y-1.5 max-h-64 overflow-y-auto">
+                        ${ms.slice(0, 50).map(m => `<div class="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs flex justify-between"><span class="font-bold text-slate-800 truncate">${m.name || m.Nama_Barang || m.sku}</span><span class="text-slate-500">${m.sysQty ?? m.Qty ?? 0} ${m.unit || m.Satuan || ''}</span></div>`).join('') || '<p class="text-xs text-slate-400 text-center py-4">Belum ada data Master Stock.</p>'}
+                    </div>
+                `;
+            } else if (currentAdminTab === 'DATA_SO') {
+                const items = getActiveSession().items || [];
+                box.innerHTML = `
+                    <div class="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
+                        <p class="text-xs font-bold text-slate-800">Arsip Sesi Aktif: ${appState.activeSessionId}</p>
+                        <p class="text-[11px] text-slate-500">Total <b>${items.length}</b> barang terdaftar di sesi ini.</p>
+                        ${appState.driveUrl ? `<a href="${appState.driveUrl}" target="_blank" class="inline-block text-[11px] font-bold text-blue-600 underline">Buka Folder Google Drive Arsip</a>` : ''}
+                        <div class="pt-1">
+                            <button onclick="exportCSV()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-lg">Export Laporan CSV</button>
+                        </div>
+                    </div>
+                `;
+            } else if (currentAdminTab === 'KONVERSI') {
+                const conv = appState.conversions || [];
+                box.innerHTML = conv.length > 0
+                    ? conv.map(c => `<div class="bg-white border border-slate-200 rounded-xl p-3 text-xs font-semibold">${JSON.stringify(c)}</div>`).join('')
+                    : `<div class="bg-white border border-dashed border-slate-300 rounded-xl p-6 text-center text-xs text-slate-400">Belum ada data Master Konversi.</div>`;
+            } else if (currentAdminTab === 'USERS') {
+                box.innerHTML = appState.users.map(u => `
+                    <div class="flex items-center justify-between bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                        <div>
+                            <p class="font-bold text-slate-800">${u.name}</p>
+                            <p class="text-[10px] text-slate-500">${u.role} • Gudang ${u.warehouseCode}</p>
+                        </div>
+                        <button onclick="resetUserPin('${u.id}')" class="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200">Reset PIN</button>
+                    </div>
+                `).join('');
+            } else if (currentAdminTab === 'ROLES') {
+                const menus = ['dashboard', 'formSo', 'barcode', 'variant', 'audit', 'settings'];
+                const roles = Object.keys(appState.rolePermissions);
+                box.innerHTML = `
+                    <div class="bg-white border border-slate-200 rounded-xl p-2 overflow-x-auto">
+                        <table class="w-full text-[11px] border-collapse">
+                            <thead>
+                                <tr class="bg-slate-100">
+                                    <th class="text-left p-2 border border-slate-200">Role</th>
+                                    ${menus.map(m => `<th class="p-2 border border-slate-200 capitalize">${m}</th>`).join('')}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${roles.map(r => `
+                                    <tr>
+                                        <td class="p-2 border border-slate-200 font-bold">${r}</td>
+                                        ${menus.map(m => `
+                                            <td class="p-2 border border-slate-200 text-center">
+                                                <input type="checkbox" ${appState.rolePermissions[r][m] ? 'checked' : ''} onchange="toggleRolePerm('${r}','${m}',this.checked)" />
+                                            </td>
+                                        `).join('')}
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+            } else if (currentAdminTab === 'AUDIT') {
+                const logs = [...(getActiveSession().auditLogs || [])].reverse();
+                box.innerHTML = `
+                    <div class="bg-white border border-slate-200 rounded-xl p-3 flex items-center justify-between">
+                        <div>
+                            <p class="text-xs font-bold text-slate-800">Audit Log & Riwayat Hitungan</p>
+                            <p class="text-[10px] text-slate-500">Sesi: ${appState.activeSessionId}</p>
+                        </div>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${logs.length} log</span>
+                    </div>
+                    <div class="space-y-2">
+                        ${logs.length === 0 ? `<div class="bg-white border border-dashed border-slate-300 rounded-xl p-6 text-center text-xs text-slate-400">Belum ada riwayat aktivitas pada sesi ini.</div>` : logs.map(l => `
+                            <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm">
+                                <div class="flex items-center justify-between gap-2 mb-1">
+                                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">${l.action}</span>
+                                    <span class="text-[10px] text-slate-400">${l.time}</span>
+                                </div>
+                                <p class="text-xs font-bold text-slate-800">${l.itemName}</p>
+                                <p class="text-[11px] text-slate-500 mt-0.5">${l.user} (${l.role}) — ${l.detail}</p>
+                            </div>
+                        `).join('')}
+                    </div>
+                `;
+            }
+            if (typeof lucide !== 'undefined') lucide.createIcons();
         }
 
         function addAuditLog(action, itemName, detail) {
@@ -773,7 +937,7 @@
         }
 
         function openCountModal(itemId) {
-            const item = getActiveSession().items.find(i => i.id === itemId);
+            const item = (getActiveSession().items || []).find(i => i.id === itemId);
             if (!item) return;
             activeCountItemId = itemId;
             document.getElementById('countModalName').textContent = item.name;
@@ -799,7 +963,7 @@
         }
 
         function saveCount() {
-            const item = getActiveSession().items.find(i => i.id === activeCountItemId);
+            const item = (getActiveSession().items || []).find(i => i.id === activeCountItemId);
             if (!item) return;
             const raw = document.getElementById('countPhysicalInput').value;
             if (raw === '' || isNaN(Number(raw))) {
@@ -817,7 +981,7 @@
         }
 
         function verifyCurrentItem() {
-            const item = getActiveSession().items.find(i => i.id === activeCountItemId);
+            const item = (getActiveSession().items || []).find(i => i.id === activeCountItemId);
             if (!item) return;
             item.status = 'Verified';
             addAuditLog('VERIFIED', item.name, 'Diverifikasi setelah recheck');
@@ -884,7 +1048,7 @@
             const wh = appState.warehouses.find(w => w.code === currentUser.warehouseCode) || appState.warehouses[0];
             document.getElementById('setupWarehouseDisplay').value = `${wh.code} — ${wh.name}`;
             const subSel = document.getElementById('setupSubWarehouse');
-            subSel.innerHTML = `<option value="ALL">Semua Sub Gudang</option>` + wh.subWarehouses.map(s => `<option value="${s}">${s}</option>`).join('');
+            subSel.innerHTML = `<option value="ALL">Semua Sub Gudang</option>` + (wh.subWarehouses || []).map(s => `<option value="${s}">${s}</option>`).join('');
             subSel.value = selectedSubWarehouse;
             renderSetupAreaChips();
             document.getElementById('areaSetupModal').classList.remove('hidden');
@@ -893,24 +1057,21 @@
         function renderSetupAreaChips() {
             const wh = appState.warehouses.find(w => w.code === currentUser.warehouseCode) || appState.warehouses[0];
             const container = document.getElementById('setupAreaChips');
-            container.innerHTML = wh.areas.map(area => {
+            container.innerHTML = (wh.areas || []).map(area => {
                 const active = selectedAreas.includes(area);
                 return `<button type="button" onclick="toggleAreaChip('${area}')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${active ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300'}">${area}</button>`;
             }).join('');
         }
 
         function toggleAreaChip(area) {
-            if (selectedAreas.includes(area)) {
-                selectedAreas = selectedAreas.filter(a => a !== area);
-            } else {
-                selectedAreas.push(area);
-            }
+            if (selectedAreas.includes(area)) selectedAreas = selectedAreas.filter(a => a !== area);
+            else selectedAreas.push(area);
             renderSetupAreaChips();
         }
 
         function toggleSelectAllAreas() {
             const wh = appState.warehouses.find(w => w.code === currentUser.warehouseCode) || appState.warehouses[0];
-            selectedAreas = selectedAreas.length === wh.areas.length ? [] : [...wh.areas];
+            selectedAreas = selectedAreas.length === (wh.areas || []).length ? [] : [...(wh.areas || [])];
             renderSetupAreaChips();
         }
 
@@ -976,7 +1137,7 @@
         function submitManualBarcode() {
             const q = document.getElementById('manualBarcodeInput').value.trim().toLowerCase();
             if (!q) return;
-            const found = getActiveSession().items.find(i => i.sku.toLowerCase() === q || i.name.toLowerCase().includes(q));
+            const found = (getActiveSession().items || []).find(i => (i.sku || '').toLowerCase() === q || (i.name || '').toLowerCase().includes(q));
             if (found) {
                 closeScanModal();
                 openCountModal(found.id);
@@ -1025,53 +1186,6 @@
             showToast('Barang temuan ditambahkan');
         }
 
-        // PANEL ADMIN & ROLE AKSES
-        function openAdminPanel() {
-            renderAdminPanel();
-            document.getElementById('adminModal').classList.remove('hidden');
-        }
-
-        function closeAdminPanel() {
-            document.getElementById('adminModal').classList.add('hidden');
-        }
-
-        function renderAdminPanel() {
-            document.getElementById('adminUserList').innerHTML = appState.users.map(u => `
-                <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
-                    <div>
-                        <p class="font-bold text-slate-800">${u.name}</p>
-                        <p class="text-[10px] text-slate-500">${u.role} • Gudang ${u.warehouseCode}</p>
-                    </div>
-                    <button onclick="resetUserPin('${u.id}')" class="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200">Reset PIN</button>
-                </div>
-            `).join('');
-
-            const menus = ['dashboard', 'formSo', 'barcode', 'variant', 'audit', 'settings'];
-            const roles = Object.keys(appState.rolePermissions);
-            document.getElementById('adminRoleMatrix').innerHTML = `
-                <table class="w-full text-[11px] border-collapse">
-                    <thead>
-                        <tr class="bg-slate-100">
-                            <th class="text-left p-1.5 border border-slate-200">Role</th>
-                            ${menus.map(m => `<th class="p-1.5 border border-slate-200 capitalize">${m}</th>`).join('')}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${roles.map(r => `
-                            <tr>
-                                <td class="p-1.5 border border-slate-200 font-bold">${r}</td>
-                                ${menus.map(m => `
-                                    <td class="p-1.5 border border-slate-200 text-center">
-                                        <input type="checkbox" ${appState.rolePermissions[r][m] ? 'checked' : ''} onchange="toggleRolePerm('${r}','${m}',this.checked)" />
-                                    </td>
-                                `).join('')}
-                            </tr>
-                        `).join('')}
-                    </tbody>
-                </table>
-            `;
-        }
-
         function resetUserPin(userId) {
             const u = appState.users.find(x => x.id === userId);
             if (!u) return;
@@ -1091,7 +1205,7 @@
             const session = getActiveSession();
             const rows = [
                 ['Sesi', 'Nama Barang', 'Sub Gudang', 'Area', 'Satuan', 'Stok Sistem', 'Qty Fisik', 'Status', 'Catatan'],
-                ...session.items.map(i => [
+                ...(session.items || []).map(i => [
                     appState.activeSessionId, i.name, i.subWarehouse, i.area, i.unit, i.sysQty, i.physQty ?? '', i.status, i.note || ''
                 ])
             ];
@@ -1147,7 +1261,7 @@
 
                 if (error) throw error;
 
-                if (data?.payload && Object.keys(data.payload).length > 0 && data.payload.sessions) {
+                if (data?.payload && Object.keys(data.payload).length > 0) {
                     isApplyingRemote = true;
                     try {
                         window.applyCloudState && window.applyCloudState(data.payload);
@@ -1165,7 +1279,7 @@
                         { event: '*', schema: 'public', table: 'so_state', filter: 'id=eq.main' },
                         (change) => {
                             const payload = change.new?.payload;
-                            if (!payload || !payload.sessions) return;
+                            if (!payload || Object.keys(payload).length === 0) return;
                             isApplyingRemote = true;
                             try {
                                 window.applyCloudState && window.applyCloudState(payload);
