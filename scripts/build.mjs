@@ -94,8 +94,9 @@ function assetManifest() {
   for (const f of ['index.html', 'styles.css', 'fonts.css', 'app.js', 'register-sw.js', 'config.js', 'manifest.webmanifest']) {
     if (existsSync(join(root, f))) assets.push(f);
   }
+  // Direktori relatif nama file (prefix 'fonts/' dst.) agar URL presisi setelah di-resolve terhadap scope SW.
   for (const dir of ['fonts', 'icons', 'vendor']) {
-    if (existsSync(join(root, dir))) walk(join(root, dir));
+    if (existsSync(join(root, dir))) walk(join(root, dir), dir);
   }
   return Array.from(new Set(assets));
 }
@@ -157,17 +158,27 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   // Jangan cache request ke Supabase / backend API.
   if (url.origin !== self.location.origin) return;
+  // Navigasi (HTML) → network-first agar update build langsung terlihat; aset statis → cache-first.
+  const isNavigation = req.mode === 'navigate';
   event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
+    (isNavigation
+      ? fetch(req).then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();
           caches.open(CACHE).then((cache) => cache.put(req, copy));
         }
         return res;
-      }).catch(() => caches.match(new URL('index.html', self.registration.scope).href));
-    })
+      }).catch(async () => (await caches.match(req)) || caches.match(new URL('index.html', self.registration.scope).href))
+      : caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res && res.status === 200 && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        });
+      }))
   );
 });
 `;

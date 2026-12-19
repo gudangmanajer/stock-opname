@@ -1,5 +1,5 @@
 /* Service worker Stock Opname — auto-generated saat build, jangan diedit manual. */
-const CACHE = 'so-cache-32365f41ff0c';
+const CACHE = 'so-cache-feda7eb7ed11';
 const ASSETS = [
   "index.html",
   "styles.css",
@@ -8,17 +8,17 @@ const ASSETS = [
   "register-sw.js",
   "config.js",
   "manifest.webmanifest",
-  "inter-latin-400-normal.woff2",
-  "inter-latin-500-normal.woff2",
-  "inter-latin-600-normal.woff2",
-  "inter-latin-700-normal.woff2",
-  "inter-latin-800-normal.woff2",
-  "favicon.png",
-  "icon-192.png",
-  "icon-512-maskable.png",
-  "icon-512.png",
-  "icon.svg",
-  "xlsx.js"
+  "fonts/inter-latin-400-normal.woff2",
+  "fonts/inter-latin-500-normal.woff2",
+  "fonts/inter-latin-600-normal.woff2",
+  "fonts/inter-latin-700-normal.woff2",
+  "fonts/inter-latin-800-normal.woff2",
+  "icons/favicon.png",
+  "icons/icon-192.png",
+  "icons/icon-512-maskable.png",
+  "icons/icon-512.png",
+  "icons/icon.svg",
+  "vendor/xlsx.js"
 ];
 
 self.addEventListener('install', (event) => {
@@ -41,16 +41,26 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   // Jangan cache request ke Supabase / backend API.
   if (url.origin !== self.location.origin) return;
+  // Navigasi (HTML) → network-first agar update build langsung terlihat; aset statis → cache-first.
+  const isNavigation = req.mode === 'navigate';
   event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
+    (isNavigation
+      ? fetch(req).then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();
           caches.open(CACHE).then((cache) => cache.put(req, copy));
         }
         return res;
-      }).catch(() => caches.match(new URL('index.html', self.registration.scope).href));
-    })
+      }).catch(async () => (await caches.match(req)) || caches.match(new URL('index.html', self.registration.scope).href))
+      : caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res && res.status === 200 && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        });
+      }))
   );
 });

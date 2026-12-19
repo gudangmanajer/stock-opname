@@ -172,7 +172,7 @@ export function emptyState() {
  * Fungsi ini menerima juga state lokal v2 (idempoten).
  */
 export function normalizeState(raw, { empty = emptyState } = {}) {
-  if (!raw || typeof raw !== 'object') return empty;
+  if (!raw || typeof raw !== 'object') return typeof empty === 'function' ? empty() : empty;
 
   const warehouses = (Array.isArray(raw.warehouses) ? raw.warehouses : [])
     .filter((w) => w && typeof w === 'object')
@@ -191,11 +191,19 @@ export function normalizeState(raw, { empty = emptyState } = {}) {
   }
 
   const rolePermissions = safeClone(ROLE_PERMISSIONS);
+  const HARD_ADMIN_PERMS = ['settings', 'audit', 'canManageSessions'];
   if (raw.rolePermissions && typeof raw.rolePermissions === 'object') {
     for (const role of ROLES) {
-      if (raw.rolePermissions[role] && typeof raw.rolePermissions[role] === 'object') {
-        rolePermissions[role] = { ...rolePermissions[role], ...raw.rolePermissions[role] };
+      const src = raw.rolePermissions[role];
+      if (!src || typeof src !== 'object') continue;
+      const merged = { ...rolePermissions[role] };
+      for (const key of Object.keys(rolePermissions[role])) {
+        if (typeof src[key] === 'boolean') merged[key] = src[key];
       }
+      // Pengaman: ADMIN tidak boleh kehilangan kemampuan mengelola pengaturan/audit/sesi
+      // lewat data lokal yang rusak/dimanipulasi (bisa mengunci diri sendiri dari aplikasi).
+      if (role === ROLE.ADMIN) for (const key of HARD_ADMIN_PERMS) merged[key] = true;
+      rolePermissions[role] = merged;
     }
   }
 

@@ -142,6 +142,7 @@ Sesi berstatus `LOCKED`/`CLOSED` menolak semua perubahan (ditegakkan di klien da
 - `tests/check-export.mjs` membangun bundle IIFE dari `src/app.js` secara on-demand (esbuild) dan menjalankannya di happy-dom — tidak ada browser/Chromium yang dibutuhkan. Uji E2E mencakup klaim admin, login + lockout, ganti PIN wajib, buat area & staf, hitung dengan konversi, blind count + ekspor tanpa stok sistem, verifikasi + audit, tambah temuan, sesi terkunci, filter area, auto-login, dan vektor XSS.
 - `tests/supabase-api.test.mjs` menjalankan kedua migrasi di PGlite in-memory lalu menguji RPC: RLS/otorisasi, blind count, idempotency, lockout, sesi terkunci, dan transisi status.
 - `npm run build` harus dijalankan sebelum `npm run test:e2e` karena `index.html` dan artefak build (manifest/sw/ikon) divalidasi oleh uji higiene build.
+- `tests/verify-storage.test.mjs` menguji ketahanan penyimpanan: JSON korup, kuota `localStorage` penuh, normalisasi state rusak, dan pengaman agar Admin tidak bisa kehilangan izin inti lewat data lokal yang dimanipulasi.
 
 ## Keterbatasan & pekerjaan lanjutan
 
@@ -149,3 +150,5 @@ Sesi berstatus `LOCKED`/`CLOSED` menolak semua perubahan (ditegakkan di klien da
 - Realtime multi-perangkat belum memakai Supabase Realtime; sinkronisasi terjadi saat refresh/login/online event.
 - Scan barcode memakai `BarcodeDetector` (Chromium Android); perangkat tanpa API itu bisa memasukkan kode manual.
 - Belum ada uji beban/kinerja untuk sesi > 5000 item.
+- Mode `local` tidak memakai IndexedDB (state disimpan di `localStorage`, kapasitas ±5 MB per origin). Untuk sesi sangat besar atau multi-tab intensif, gunakan mode `cloud`.
+- Belum ada laporan selisih per area/ekspor PDF ringkasan (ekspor saat ini CSV & JSON).

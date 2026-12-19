@@ -7,17 +7,23 @@
 const memory = new Map();
 let available = null;
 
-function hasLocalStorage() {
-  if (available !== null) return available;
+function probeLocalStorage() {
   try {
+    const ls = window.localStorage;
+    if (!ls) return false;
     const k = '__so_probe__';
-    window.localStorage.setItem(k, '1');
-    window.localStorage.removeItem(k);
-    available = true;
+    ls.setItem(k, '1');
+    ls.removeItem(k);
+    return true;
   } catch {
-    available = false;
+    return false;
   }
-  return available;
+}
+
+function hasLocalStorage() {
+  if (available === false) available = probeLocalStorage();
+  else if (available === null) available = probeLocalStorage();
+  return available === true;
 }
 
 export function readJson(key, fallback = null) {
