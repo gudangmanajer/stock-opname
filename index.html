@@ -538,9 +538,7 @@
         const SUPABASE_URL = 'https://adtcftnpvomrmjqlsaij.supabase.co';
         const SUPABASE_ANON_KEY = 'sb_publishable_9TkVDpb0J48DpfVuqGlOMA_3jt20c55';
 
-        const isConfigured = SUPABASE_URL.startsWith('https://') &&
-            !SUPABASE_URL.includes('https://adtcftnpvomrmjqlsaij.supabase.co') &&
-            SUPABASE_ANON_KEY !== 'sb_publishable_9TkVDpb0J48DpfVuqGlOMA_3jt20c55';
+       const isConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
         const supabase = isConfigured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
         let isApplyingRemote = false;
