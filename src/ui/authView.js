@@ -19,21 +19,21 @@ export function renderAuthScreen(container, opts) {
   clear(container);
   const {
     mode, users, busy = false, error = '', onSubmit, onOpenConnection, onLogout,
-    connectionInfo, user, selectedUserId = '',
+    connectionInfo, user, selectedUserId = '', canDemo = false, onEnterDemo,
   } = opts;
 
   if (mode === 'claim-admin') {
-    container.appendChild(buildClaimAdmin({ busy, error, onSubmit, onOpenConnection }));
+    container.appendChild(buildClaimAdmin({ busy, error, onSubmit, onOpenConnection, canDemo, onEnterDemo }));
   } else if (mode === 'force-change-pin') {
     container.appendChild(buildForceChangePin({ busy, error, onSubmit, onLogout, user }));
   } else {
-    container.appendChild(buildLogin({ users, busy, error, onSubmit, onOpenConnection, connectionInfo, selectedUserId }));
+    container.appendChild(buildLogin({ users, busy, error, onSubmit, onOpenConnection, connectionInfo, selectedUserId, canDemo, onEnterDemo }));
   }
   container.classList.remove('hidden');
   refreshIcons(container);
 }
 
-function buildLogin({ users, busy, error, onSubmit, onOpenConnection, connectionInfo, selectedUserId = '' }) {
+function buildLogin({ users, busy, error, onSubmit, onOpenConnection, connectionInfo, selectedUserId = '', canDemo = false, onEnterDemo }) {
   const select = h('select', {
     id: 'loginUserSelect', class: 'w-full mt-1 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500',
     'aria-label': 'Pilih user',
@@ -75,10 +75,15 @@ function buildLogin({ users, busy, error, onSubmit, onOpenConnection, connection
       h('span', {}, connectionInfo || 'Mode lokal'),
       h('button', { type: 'button', class: 'font-bold text-blue-600 hover:underline', onclick: onOpenConnection }, 'Pengaturan koneksi'),
     ]),
+    canDemo ? h('div', { class: 'bg-amber-50 border border-amber-200 rounded-xl p-2.5 space-y-1.5' }, [
+      h('p', { class: 'text-[10px] font-bold text-amber-800' }, 'Belum punya data? Coba mode demo'),
+      h('p', { class: 'text-[10px] text-amber-700' }, 'Data contoh tersimpan lokal di perangkat ini (PIN semua user: 482913). Tidak mengubah database.'),
+      h('button', { id: 'btnEnterDemo', type: 'button', class: 'w-full bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold text-xs py-2 rounded-xl', onclick: onEnterDemo }, 'Masuk Mode Demo'),
+    ]) : null,
   ]);
 }
 
-function buildClaimAdmin({ busy, error, onSubmit, onOpenConnection }) {
+function buildClaimAdmin({ busy, error, onSubmit, onOpenConnection, canDemo = false, onEnterDemo }) {
   const name = h('input', { id: 'claimName', type: 'text', maxlength: '80', autocomplete: 'off', placeholder: 'Nama admin', class: 'w-full mt-1 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold' });
   const whCode = h('input', { id: 'claimWhCode', type: 'text', maxlength: '16', autocomplete: 'off', value: 'PCL', placeholder: 'Kode gudang', class: 'w-full mt-1 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold uppercase' });
   const whName = h('input', { id: 'claimWhName', type: 'text', maxlength: '80', autocomplete: 'off', placeholder: 'Nama gudang (mis. Gudang Poncol)', class: 'w-full mt-1 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold' });
@@ -115,6 +120,10 @@ function buildClaimAdmin({ busy, error, onSubmit, onOpenConnection }) {
     ]),
     errEl,
     h('button', { type: 'button', disabled: busy, onclick: submit, class: 'w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-xs py-3 rounded-xl transition' }, busy ? 'Menyimpan…' : 'Buat Admin & Masuk'),
+    canDemo ? h('div', { class: 'bg-amber-50 border border-amber-200 rounded-xl p-2.5 space-y-1.5' }, [
+      h('p', { class: 'text-[10px] font-bold text-amber-800' }, 'Ingin mencoba dulu?'),
+      h('button', { id: 'btnEnterDemo', type: 'button', class: 'w-full bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold text-xs py-2 rounded-xl', onclick: onEnterDemo }, 'Masuk Mode Demo'),
+    ]) : null,
     h('button', { type: 'button', class: 'w-full text-[10px] font-bold text-blue-600 hover:underline', onclick: onOpenConnection }, 'Pengaturan koneksi'),
   ]);
 }
@@ -143,7 +152,7 @@ function buildForceChangePin({ busy, error, onSubmit, onLogout, user }) {
   ]);
 }
 
-export function renderConnectionScreen(container, { current, onSave, onBack, hasConfig }) {
+export function renderConnectionScreen(container, { current, onSave, onBack, hasConfig, demoActive = false, onToggleDemo }) {
   clear(container);
   const url = h('input', { id: 'connUrl', type: 'url', placeholder: 'https://xxxx.supabase.co', value: current?.url || '', class: 'w-full mt-1 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold' });
   const key = h('input', { id: 'connKey', type: 'text', placeholder: 'Publishable / anon key', value: current?.anonKey || '', class: 'w-full mt-1 border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono' });
@@ -172,6 +181,8 @@ export function renderConnectionScreen(container, { current, onSave, onBack, has
     msg,
     errEl,
     h('button', { type: 'button', onclick: save, class: 'w-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs py-3 rounded-xl' }, 'Simpan & Muat Ulang'),
+    onToggleDemo ? h('button', { id: 'btnToggleDemo', type: 'button', onclick: onToggleDemo, class: `w-full font-bold text-xs py-2.5 rounded-xl ${demoActive ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200'}` },
+      demoActive ? 'Keluar dari Mode Demo' : 'Coba Mode Demo (data contoh lokal)') : null,
     h('button', { type: 'button', onclick: onBack, class: 'w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2.5 rounded-xl' }, 'Kembali'),
   ]));
   container.classList.remove('hidden');

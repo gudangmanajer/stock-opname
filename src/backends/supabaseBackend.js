@@ -19,6 +19,18 @@ import {
 
 const POLL_MS = 25000;
 const CACHE_KEY = 'so_cloud_v2_cache';
+const DEVICE_KEY = 'so_device_v2';
+const REALTIME_RPC = 'so_ping_session';
+
+/** ID perangkat acak (dibuat sekali) untuk rate-limit login per perangkat di server. */
+function deviceKey() {
+  let k = readJson(DEVICE_KEY, null);
+  if (!k || typeof k !== 'string' || k.length < 16) {
+    k = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    writeJson(DEVICE_KEY, k);
+  }
+  return k;
+}
 
 export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2' }) {
   const supabase = createClient(url, anonKey, {
@@ -110,6 +122,17 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
     return parsed;
   }
 
+  let pollIntervalMs = POLL_MS;
+
+  /** Setel interval polling realtime (ms). Mengembalikan nilai sebelumnya. */
+  function setPollInterval(ms) {
+    const prev = pollIntervalMs;
+    const clamped = Math.max(8000, Math.min(120000, Number(ms) || POLL_MS));
+    pollIntervalMs = clamped;
+    if (pollTimer) startPolling();
+    return prev;
+  }
+
   function startPolling() {
     stopPolling();
     pollTimer = setInterval(async () => {
@@ -125,7 +148,18 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
       } finally {
         pollBusy = false;
       }
-    }, POLL_MS);
+    }, pollIntervalMs);
+  }
+
+  /** Validasi token secara ringan (so_ping_session) — dipakai untuk cek sebelum sinkron. */
+  async function pingSession(t = token) {
+    if (!t) return { valid: false };
+    try {
+      return await rpc(REALTIME_RPC, { p_token: t });
+    } catch (err) {
+      if (err?.pauseQueue) return { valid: false };
+      throw err;
+    }
   }
   function stopPolling() {
     if (pollTimer) clearInterval(pollTimer);
@@ -229,7 +263,9 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
     },
 
     async login(userId, pin) {
-      const res = await rpc('so_login', { p_user_id: userId, p_pin: pin });
+      const res = await rpc('so_login', { p_user_id: userId, p_pin: pin, p_client_key: deviceKey() });
+      if (res && res.ok === false) throw new AppError(res.message || 'Login gagal.');
+      if (!res || !res.token) throw new AppError('Login gagal.');
       token = res.token;
       currentUser = res.user;
       queue.resume();
@@ -379,6 +415,8 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
       return () => statusListeners.delete(fn);
     },
     queue,
+    pingSession,
+    setPollInterval,
     pauseQueue: () => queue.pause(),
     resumeQueue: () => queue.resume(),
     pendingCount: () => queue.pendingCount(),

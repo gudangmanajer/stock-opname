@@ -228,6 +228,9 @@ export function normalizeState(raw, { empty = emptyState } = {}) {
   };
 }
 
+/** PIN bersama untuk semua user demo (hanya mode demo, tidak pernah dipakai di mode produksi/cloud). */
+export const DEMO_PIN = '482913';
+
 /** Seed mode demo — HANYA dipakai jika `window.SO_DEMO_MODE` aktif secara eksplisit. */
 export function buildDemoState(now = new Date()) {
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;

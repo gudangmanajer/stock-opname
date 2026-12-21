@@ -61,6 +61,7 @@ export function createOpQueue({ storageKey, sendFn, maxAttempts = 12 }) {
       flushTimer = null;
       flush();
     }, delayMs);
+    if (typeof flushTimer?.unref === 'function') flushTimer.unref();
   }
 
   function backoffDelay(attempt) {

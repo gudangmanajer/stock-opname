@@ -5,7 +5,7 @@
  * - Mode "local": 100% offline di perangkat (default bila config.js tidak diisi).
  * - Mode "demo": lokal + data contoh (hanya jika window.SO_DEMO_MODE === true).
  */
-import { readJson, writeJson, removeKey } from './core/jsonStore.js';
+import { readJson, writeJson, removeKey, hydrate as hydrateStore, storageInfo } from './core/jsonStore.js';
 import {
   STATUS, STATUS_LABEL, STATUS_BADGE_CLASS, SESSION_STATUS_LABEL, ROLE, ROLE_LABEL,
   ROLE_PERMISSIONS, PERMISSION_LABELS, validateNewPin, LOGIN_MAX_ATTEMPTS, LOGIN_LOCK_MS,
@@ -17,12 +17,15 @@ import { applyCount, applyVerify, canVerifyRole } from './core/items.js';
 import { sessionCodeFor, nextSessionCode, sessionsForWarehouse, defaultSessionForUser } from './core/sessions.js';
 import { buildCsv, buildJson, downloadBlob, safeFileName } from './core/export.js';
 import { parseSpreadsheetFile, mapRowsToItems } from './core/importer.js';
+import { buildSummaryCsv, buildSummaryHtml } from './core/report.js';
+import { createRealtime } from './core/realtime.js';
 import { formatDateTime, formatQty, formatSigned, debounce } from './utils/format.js';
 import { h, setChildren, clear, qs, safeHttpUrl } from './utils/html.js';
 import {
   refreshIcons, icon, showToast, openModal, closeModal, closeAllModals, setupModalAccessibility,
 } from './ui/view.js';
 import { renderAuthScreen, renderConnectionScreen, describeConnection } from './ui/authView.js';
+import { renderExportSheet } from './ui/exportView.js';
 import { createLocalBackend } from './backends/localBackend.js';
 import { createAuthOnlyBackend } from './backends/authOnlyBackend.js';
 
@@ -47,6 +50,7 @@ const ctx = {
   lockedUntil: {},
   scan: { stream: null, raf: null, detector: null, running: false, lastCode: '', lastAt: 0 },
   syncing: false,
+  realtime: null,
 };
 
 /* ======================================================================
@@ -58,6 +62,38 @@ function readConnection() {
   const cfg = window.SO_SUPABASE_CONFIG || {};
   if (cfg.url && cfg.anonKey && !/YOUR-|xxxx/i.test(cfg.url)) return { url: cfg.url, anonKey: cfg.anonKey };
   return { url: '', anonKey: '' };
+}
+
+const DEMO_FLAG_KEY = 'so_demo_v2';
+
+function isDemoRequested() {
+  return window.SO_DEMO_MODE === true || readJson(DEMO_FLAG_KEY, false) === true;
+}
+
+/** Aktifkan/matikan mode demo lalu muat ulang (tombol di layar login / panel Pengaturan). */
+function setDemoMode(on) {
+  if (on) writeJson(DEMO_FLAG_KEY, true);
+  else removeKey(DEMO_FLAG_KEY);
+  if (!on) {
+    showAuth('login');
+    return;
+  }
+  // Masuk mode demo tanpa reload: boot ulang backend lokal (seed data contoh) + login admin demo.
+  enterDemoMode();
+}
+
+async function enterDemoMode() {
+  ctx.backend = createLocalBackend({ demoMode: true });
+  ctx.backendInfo = { kind: 'local', demo: true };
+  subscribeBackend();
+  let info = null;
+  try { info = await ctx.backend.bootstrap(); } catch (err) { console.warn('[demo]', err); }
+  ctx.authUsers = info?.users || ctx.state.users || [];
+  ctx.backendInfo = { kind: 'local', demo: info?.demo !== false };
+  const admin = (ctx.authUsers || []).find((u) => String(u.role).toUpperCase() === 'ADMIN');
+  const demoPin = ctx.backend.demoPin;
+  if (!admin || !demoPin) { showAuth('login'); return; }
+  await handleLogin(admin.id, demoPin);
 }
 
 function createBackend(conn, demoMode) {
@@ -99,9 +135,14 @@ function createSupabaseBackendLazy(conn) {
 async function boot() {
   setupModalAccessibility();
   wireStaticHandlers();
+  wireServiceWorkerPrompt();
+  // Muat penyimpanan berlapis (IndexedDB → memori, migrasi dari localStorage) sebelum backend dibuat.
+  try { await hydrateStore(); } catch (err) { console.warn('[boot] hydrate storage gagal', err); }
   ctx.connection = readConnection();
-  const demoMode = window.SO_DEMO_MODE === true;
+  const demoMode = isDemoRequested();
   ctx.backend = createBackend(ctx.connection, demoMode);
+  // Storage info ditampilkan di panel Pengaturan (tanpa memblokir boot).
+  storageInfo().then((info) => { ctx.storageInfo = info; }).catch(() => {});
   try {
     await setupWithBackend();
   } catch (err) {
@@ -199,6 +240,8 @@ function showAuth(mode) {
     onSubmit: mode === 'claim-admin' ? handleClaimAdmin : (mode === 'force-change-pin' ? handleForceChangePin : handleLogin),
     onOpenConnection: openConnectionScreen,
     onLogout: handleLogout,
+    canDemo: ctx.backend.kind === 'local' && !ctx.backendInfo?.demo,
+    onEnterDemo: () => setDemoMode(true),
   });
 }
 
@@ -219,6 +262,8 @@ function openConnectionScreen() {
       window.location.reload();
     },
     onBack: () => showAuth(ctx.authMode),
+    demoActive: ctx.backendInfo?.demo === true,
+    onToggleDemo: () => setDemoMode(!ctx.backendInfo?.demo),
   });
 }
 
@@ -303,6 +348,7 @@ async function handleLogout() {
   ctx.pendingLogin = null;
   ctx.state = normalizeState(emptyState());
   ctx.ui = { view: 'FORM_SO', filter: 'ALL', subWarehouse: 'ALL', areas: [], search: '', adminTab: 'GUDANG', countItemId: null, verifyItemId: null, hiddenIds: new Set() };
+  stopRealtime();
   removeKey(SESSION_KEY);
   closeAllModals();
   ctx.authError = '';
@@ -462,6 +508,7 @@ async function onAuthenticated(payload, { skipPrefsPersist = false } = {}) {
 
   showMainApp();
   subscribeBackend();
+  startRealtime();
 }
 
 async function ensureSessionExists() {
@@ -519,6 +566,62 @@ function subscribeBackend() {
     unsubState = ctx.backend.subscribeState?.((patch) => onCloudPatch(patch));
   }
   renderSyncBadge();
+}
+
+let rtVisibilityHandler = null;
+let rtOnlineHandler = null;
+let rtOfflineHandler = null;
+
+function stopRealtime() {
+  if (ctx.realtime) {
+    ctx.realtime.destroy();
+    ctx.realtime = null;
+  }
+  if (rtVisibilityHandler) { document.removeEventListener('visibilitychange', rtVisibilityHandler); rtVisibilityHandler = null; }
+  if (rtOnlineHandler) { window.removeEventListener('online', rtOnlineHandler); rtOnlineHandler = null; }
+  if (rtOfflineHandler) { window.removeEventListener('offline', rtOfflineHandler); rtOfflineHandler = null; }
+}
+
+/** Sinkronisasi realtime: polling adaptif (cloud) + BroadcastChannel lintas-tab (semua mode). */
+function startRealtime() {
+  stopRealtime();
+  if (!ctx.user) return;
+  const rt = createRealtime({
+    backend: ctx.backend,
+    isVisible: () => document.visibilityState !== 'hidden',
+    isOnline: () => ctx.sync.online !== false && (typeof navigator === 'undefined' || navigator.onLine !== false),
+    isAuthenticated: () => Boolean(ctx.token && ctx.user),
+    onSync: ({ at }) => { ctx.sync.lastSyncAt = at; ctx.sync.online = true; renderSyncBadge(); },
+    onStatus: (st) => { ctx.sync.online = st.online !== false; ctx.sync.message = st.message || ''; renderSyncBadge(); },
+    onRemoteChange: () => {
+      // Tab/perangkat lain mengubah data → tarik state terbaru (tanpa menutup modal).
+      if (ctx.backend.kind === 'cloud') ctx.realtime?.wake();
+      else if (typeof ctx.backend.refresh === 'function') ctx.backend.refresh().catch(() => {});
+    },
+    onSessionExpired: () => {
+      showToast('Sesi berakhir. Silakan login ulang.', { tone: 'error' });
+      stopRealtime();
+      ctx.pendingLogin = null;
+      ctx.authUsers = ctx.state.users;
+      showAuth('login');
+    },
+  });
+  ctx.realtime = rt;
+  rt.start();
+  rtVisibilityHandler = () => { if (document.visibilityState === 'visible') rt.wake(); };
+  document.addEventListener('visibilitychange', rtVisibilityHandler);
+  rtOnlineHandler = () => { ctx.sync.online = true; rt.wake(); };
+  rtOfflineHandler = () => { ctx.sync.online = false; renderSyncBadge(); };
+  window.addEventListener('online', rtOnlineHandler);
+  window.addEventListener('offline', rtOfflineHandler);
+}
+
+/** Beri tahu tab lain & percepat polling setelah ada perubahan lokal. */
+function noteLocalChange() {
+  if (ctx.realtime) {
+    ctx.realtime.notifyLocalActivity();
+    ctx.realtime.broadcastChange({ userId: ctx.user?.id || null, sessionCode: ctx.ui.sessionCode || null });
+  }
 }
 
 /** Patch dari backend cloud: update bagian yang berubah tanpa menutup modal. */
@@ -775,6 +878,101 @@ function displayStatus(item) {
   return { status: STATUS.COUNTED, label: 'Sudah Dihitung', cls: STATUS_BADGE_CLASS[STATUS.COUNTED] };
 }
 
+function itemRowElement(item, session) {
+  const ds = displayStatus(item);
+  const p = perms();
+  const locked = session.status !== 'OPEN';
+  return h('button', {
+    type: 'button',
+    class: `vlist-row w-full text-left bg-white hover:bg-blue-50/40 rounded-2xl p-3 border ${ds.status === STATUS.VARIANCE ? 'border-rose-200' : 'border-slate-200'} shadow-sm transition flex items-center justify-between gap-2 ${locked ? 'opacity-60' : ''}`,
+    'data-item-id': item.id,
+    onclick: () => openCountModal(item.id),
+  }, [
+    h('div', { class: 'min-w-0' }, [
+      h('p', { class: 'text-xs font-extrabold text-slate-800 truncate' }, item.name),
+      h('p', { class: 'text-[11px] text-slate-500 mt-0.5 truncate' },
+        `${item.subWarehouse || 'Tanpa sub'} • Area ${item.area || '—'}${item.isFoundItem ? ' • Temuan' : ''}`),
+    ]),
+    h('div', { class: 'flex items-center gap-1.5 shrink-0' }, [
+      (p.canSeeSystemQty && item.physQty !== null && item.physQty !== undefined)
+        ? h('span', { class: 'text-[10px] font-bold text-slate-500' }, formatQty(item.physQty))
+        : null,
+      h('span', { class: `text-[10px] font-bold px-2.5 py-1 rounded-full ${ds.cls}` }, ds.label),
+    ]),
+  ]);
+}
+
+const VLIST_ROW_PX = 62;
+const VLIST_GAP_PX = 8;
+const VLIST_OVERSCAN = 4;
+
+/** Virtualisasi daftar item: hanya merender baris di sekitar viewport (skala ribuan item). */
+function renderVirtualList(container, items, session) {
+  const total = items.length;
+  const rowH = VLIST_ROW_PX;
+  const gap = VLIST_GAP_PX;
+  const step = rowH + gap;
+  const totalH = total * rowH + Math.max(0, total - 1) * gap;
+  const scroller = container.closest('.app-main') || container.closest('[data-scroll]') || null;
+
+  const spacer = h('div', { class: 'vlist-spacer', style: { height: `${totalH}px` } });
+  const win = h('div', { class: 'vlist-window' });
+  container.className = 'vlist pb-16';
+  setChildren(container, [spacer, win]);
+
+  let first = -1;
+  let last = -1;
+  let raf = null;
+
+  function viewport() {
+    // Posisi container relatif terhadap area scroll yang terlihat.
+    const cRect = typeof container.getBoundingClientRect === 'function' ? container.getBoundingClientRect() : null;
+    if (scroller && cRect) {
+      const sRect = scroller.getBoundingClientRect();
+      if (sRect.height > 0) {
+        return { top: Math.max(0, sRect.top - cRect.top), height: sRect.height };
+      }
+    }
+    if (cRect && cRect.height > 0 && typeof window !== 'undefined' && window.innerHeight) {
+      return { top: Math.max(0, -cRect.top), height: window.innerHeight };
+    }
+    // Lingkungan tanpa layout (mis. happy-dom / jsdom): tampilkan jendela awal saja.
+    return { top: 0, height: 900 };
+  }
+
+  function paint(force = false) {
+    const vp = viewport();
+    const start = Math.max(0, Math.floor(vp.top / step) - VLIST_OVERSCAN);
+    const count = Math.ceil(vp.height / step) + VLIST_OVERSCAN * 2;
+    const end = Math.min(total, start + count);
+    if (!force && start === first && end === last) return;
+    first = start;
+    last = end;
+    clear(win);
+    win.style.transform = `translateY(${start * step}px)`;
+    const frag = document.createDocumentFragment();
+    for (let i = start; i < end; i += 1) frag.appendChild(itemRowElement(items[i], session));
+    win.appendChild(frag);
+  }
+
+  paint(true);
+  const onScroll = () => {
+    if (raf) return;
+    raf = (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (cb) => setTimeout(cb, 16))(() => {
+      raf = null;
+      paint();
+    });
+  };
+  const target = scroller || container;
+  // Lepas listener render sebelumnya agar tidak menumpuk.
+  if (renderVirtualList._cleanup) renderVirtualList._cleanup();
+  target.addEventListener('scroll', onScroll, { passive: true });
+  renderVirtualList._cleanup = () => {
+    target.removeEventListener('scroll', onScroll);
+    renderVirtualList._cleanup = null;
+  };
+}
+
 function renderItemList() {
   const container = qs('#itemListContainer');
   const items = filteredItems();
@@ -791,34 +989,14 @@ function renderItemList() {
     ])]);
     return;
   }
+  // Daftar besar → virtualisasi; daftar kecil → render biasa (lebih sederhana & ramah pembaca layar).
+  if (items.length > 60) {
+    renderVirtualList(container, items, session);
+    return;
+  }
+  container.className = '';
   const frag = document.createDocumentFragment();
-  const limit = 200;
-  for (const item of items.slice(0, limit)) {
-    const ds = displayStatus(item);
-    const p = perms();
-    const locked = session.status !== 'OPEN';
-    frag.appendChild(h('button', {
-      type: 'button',
-      class: `w-full text-left bg-white hover:bg-blue-50/40 rounded-2xl p-3 border ${ds.status === STATUS.VARIANCE ? 'border-rose-200' : 'border-slate-200'} shadow-sm transition flex items-center justify-between gap-2 ${locked ? 'opacity-60' : ''}`,
-      'data-item-id': item.id,
-      onclick: () => openCountModal(item.id),
-    }, [
-      h('div', { class: 'min-w-0' }, [
-        h('p', { class: 'text-xs font-extrabold text-slate-800 truncate' }, item.name),
-        h('p', { class: 'text-[11px] text-slate-500 mt-0.5 truncate' },
-          `${item.subWarehouse || 'Tanpa sub'} • Area ${item.area || '—'}${item.isFoundItem ? ' • Temuan' : ''}`),
-      ]),
-      h('div', { class: 'flex items-center gap-1.5 shrink-0' }, [
-        (p.canSeeSystemQty && item.physQty !== null && item.physQty !== undefined)
-          ? h('span', { class: 'text-[10px] font-bold text-slate-500' }, formatQty(item.physQty))
-          : null,
-        h('span', { class: `text-[10px] font-bold px-2.5 py-1 rounded-full ${ds.cls}` }, ds.label),
-      ]),
-    ]));
-  }
-  if (items.length > limit) {
-    frag.appendChild(h('p', { class: 'text-center text-[11px] text-slate-400 py-2' }, `Menampilkan ${limit} dari ${items.length} barang. Persempit dengan pencarian/filter.`));
-  }
+  for (const item of items) frag.appendChild(itemRowElement(item, session));
   setChildren(container, [frag]);
 }
 
@@ -1131,6 +1309,7 @@ async function submitCount() {
       closeModal('countModal');
       showToast('Tersimpan di perangkat — menunggu sinkronisasi');
       savePrefPrefs();
+      noteLocalChange();
       renderAll();
     } else {
       const res = await ctx.backend.saveCount(ctx.token, item.id, form.qty, form.unit, note);
@@ -1138,6 +1317,7 @@ async function submitCount() {
       session.auditLogs.push({ ...res.log, isSynced: true });
       closeModal('countModal');
       showToast(p.canSeeSystemQty ? `Tersimpan (${STATUS_LABEL[res.item.status] || res.item.status})` : 'Tersimpan — menunggu verifikasi', { tone: 'success' });
+      noteLocalChange();
       renderAll();
     }
   } catch (err) {
@@ -1444,6 +1624,89 @@ function doExport(format = 'csv') {
     downloadBlob(`${safeFileName(`SO_${session.code}`)}.csv`, `\uFEFF${buildCsv(args)}`, 'text/csv;charset=utf-8');
   }
   showToast('Laporan diunduh');
+}
+
+function exportArg() {
+  const session = currentSession();
+  if (!session) { showToast('Tidak ada sesi aktif.', { tone: 'error' }); return null; }
+  const p = perms();
+  return {
+    session,
+    includeSystemQty: Boolean(p.canExportSystemQty),
+    generatedBy: `${ctx.user.name} (${ctx.user.role})`,
+    warehouseName: warehouse()?.name || ctx.user.warehouseCode,
+  };
+}
+
+function exportSummaryCsv() {
+  const args = exportArg();
+  if (!args) return;
+  downloadBlob(`${safeFileName(`REKAP_${args.session.code}`)}.csv`, `\uFEFF${buildSummaryCsv(args)}`, 'text/csv;charset=utf-8');
+  showToast('Rekap CSV diunduh');
+}
+
+/** Cetak ringkasan lewat iframe tersembunyi (tanpa popup, tanpa document.write). */
+function openSummaryPrint(session, includeSystemQty, autoPrint) {
+  const html = buildSummaryHtml({
+    session,
+    includeSystemQty,
+    generatedBy: `${ctx.user.name} (${ctx.user.role})`,
+    warehouseName: warehouse()?.name || ctx.user.warehouseCode,
+  });
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const frame = h('iframe', {
+    title: 'Ringkasan Stock Opname untuk dicetak',
+    'aria-hidden': 'true',
+    class: 'fixed w-0 h-0 border-0 opacity-0 pointer-events-none',
+    style: { position: 'fixed', width: '0', height: '0', border: '0', opacity: '0', pointerEvents: 'none' },
+  });
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    setTimeout(() => {
+      try { frame.remove(); } catch { /* ignore */ }
+      try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+    }, 60000);
+  };
+  frame.addEventListener('load', () => {
+    try {
+      const win = frame.contentWindow;
+      if (autoPrint && win && typeof win.print === 'function') {
+        win.focus();
+        win.print();
+      }
+    } catch (err) {
+      console.warn('[print]', err);
+    }
+    cleanup();
+  });
+  frame.src = url;
+  document.body.appendChild(frame);
+}
+
+function exportSummaryPdf() {
+  const args = exportArg();
+  if (!args) return;
+  openSummaryPrint(args.session, args.includeSystemQty, true);
+}
+
+function openExportSheet() {
+  const session = currentSession();
+  if (!session) { showToast('Tidak ada sesi aktif.', { tone: 'error' }); return; }
+  const sheet = qs('#exportSheet');
+  if (!sheet) return;
+  renderExportSheet(sheet, {
+    session, perms: perms(), user: ctx.user,
+    warehouseName: warehouse()?.name || ctx.user.warehouseCode,
+    onExportCsv: () => { closeModal('exportSheetModal'); doExport('csv'); },
+    onExportJson: () => { closeModal('exportSheetModal'); doExport('json'); },
+    onExportSummaryCsv: () => { closeModal('exportSheetModal'); exportSummaryCsv(); },
+    onExportSummaryPdf: () => { closeModal('exportSheetModal'); exportSummaryPdf(); },
+    onClose: () => closeModal('exportSheetModal'),
+  });
+  openModal('exportSheetModal');
 }
 
 /* ======================================================================
@@ -1956,6 +2219,33 @@ function renderAdminAudit(box) {
   ]);
 }
 
+function fmtBytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  return `${(v / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/** Kartu info penyimpanan perangkat (IndexedDB + cermin localStorage + perkiraan kuota). */
+function renderStorageCard() {
+  const card = adminCard([
+    h('p', { class: 'text-xs font-extrabold text-slate-800' }, 'Penyimpanan Perangkat'),
+    h('p', { id: 'storageInfoText', class: 'text-[11px] text-slate-500' }, 'Memuat informasi penyimpanan...'),
+  ]);
+  storageInfo().then((info) => {
+    ctx.storageInfo = info;
+    const el = card.querySelector('#storageInfoText');
+    if (!el) return;
+    clear(el);
+    el.appendChild(document.createTextNode(
+      `${info.idb ? `IndexedDB ${info.idbItems} data (${fmtBytes(info.idbBytes)})` : 'IndexedDB tidak tersedia — memakai localStorage'} • `
+      + `localStorage ${info.localItems} key (${fmtBytes(info.localBytes)})`
+      + (info.quotaEstimate ? ` • perkiraan kuota ${fmtBytes(info.quotaEstimate)}` : ''),
+    ));
+  }).catch(() => {});
+  return card;
+}
+
 function renderAdminSettings(box) {
   const driveInput = h('input', {
     type: 'url', value: ctx.state.driveUrl || '', placeholder: 'https://drive.google.com/...',
@@ -1987,9 +2277,10 @@ function renderAdminSettings(box) {
     ]),
     adminCard([
       h('p', { class: 'text-xs font-extrabold text-slate-800' }, 'Mode Aplikasi'),
-      h('p', { class: 'text-[11px] text-slate-500' }, `Backend aktif: ${describeConnection({ kind: ctx.backend.kind, demo: ctx.backendInfo?.demo })}`),
+      h('p', { class: 'text-[11px] text-slate-500' }, `Backend aktif: ${describeConnection({ kind: ctx.backend.kind, demo: ctx.backendInfo?.demo })}${ctx.connection?.url ? ` (${ctx.connection.url.replace(/^https?:\/\//, '')})` : ''}`),
       h('p', { class: 'text-[11px] text-slate-500' }, 'Data perangkat: pilih menu Pengaturan koneksi di layar login untuk mengubah URL/key Supabase atau kembali ke mode lokal.'),
     ]),
+    renderStorageCard(),
   ]);
 }
 
@@ -2009,6 +2300,38 @@ async function refreshLocalFromServer() {
   } finally {
     ctx.syncing = false;
   }
+}
+
+/* ======================================================================
+ * PROMPT UPDATE SERVICE WORKER
+ * ==================================================================== */
+function showUpdateBanner(registration) {
+  if (qs('#updateBanner')) return;
+  const banner = h('div', {
+    id: 'updateBanner', role: 'status', 'aria-live': 'polite',
+    class: 'fixed top-0 inset-x-0 z-[70] bg-blue-700 text-white text-[11px] font-semibold px-3 py-2 flex items-center justify-center gap-2 shadow-lg',
+  }, [
+    icon('refresh-cw', 'w-3.5 h-3.5 shrink-0'),
+    h('span', { class: 'flex-1 text-center' }, 'Versi baru Stock Opname tersedia.'),
+    h('button', {
+      id: 'btnReloadUpdate', type: 'button',
+      class: 'bg-white text-blue-700 font-bold text-[11px] px-3 py-1 rounded-full shrink-0',
+      onclick: () => {
+        const waiting = registration?.waiting || registration?.installing;
+        if (waiting) waiting.postMessage({ type: 'SKIP_WAITING' });
+        else window.location.reload();
+      },
+    }, 'Muat ulang'),
+  ]);
+  document.body.appendChild(banner);
+}
+
+function wireServiceWorkerPrompt() {
+  window.addEventListener('so:sw-update', (ev) => showUpdateBanner(ev.detail?.registration));
+  window.addEventListener('so:sw-controller-change', () => {
+    // Hanya reload sekali bila sebelumnya ada banner (menghindari loop saat instalasi pertama).
+    if (qs('#updateBanner')) window.location.reload();
+  });
 }
 
 /* ======================================================================
@@ -2039,7 +2362,7 @@ function wireStaticHandlers() {
   qs('#nav-PENDING').addEventListener('click', () => setFilter('PENDING'));
   qs('#nav-BARCODE').addEventListener('click', openScanModal);
   qs('#nav-VARIANT').addEventListener('click', () => setFilter('VARIANT'));
-  qs('#nav-EXPORT').addEventListener('click', () => doExport('csv'));
+  qs('#nav-EXPORT').addEventListener('click', () => openExportSheet());
 
   qs('#btnScanForm').addEventListener('click', openScanModal);
   qs('#mobileItemDropdown').addEventListener('change', (ev) => {
@@ -2080,14 +2403,7 @@ function wireStaticHandlers() {
   });
 
   window.addEventListener('online', () => {
-    ctx.sync.online = true;
     if (ctx.token && typeof ctx.backend.resumeQueue === 'function') ctx.backend.resumeQueue();
-    if (ctx.token && typeof ctx.backend.refresh === 'function') ctx.backend.refresh().catch(() => {});
-    renderSyncBadge();
-  });
-  window.addEventListener('offline', () => {
-    ctx.sync.online = false;
-    renderSyncBadge();
   });
 
   window.addEventListener('beforeunload', (ev) => {

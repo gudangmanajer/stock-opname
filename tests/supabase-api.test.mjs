@@ -13,6 +13,8 @@ import { PGlite } from '@electric-sql/pglite';
 
 const schema = readFileSync(new URL('../supabase/migrations/0001_schema.sql', import.meta.url), 'utf8');
 const api = readFileSync(new URL('../supabase/migrations/0002_api.sql', import.meta.url), 'utf8');
+const hardening = readFileSync(new URL('../supabase/migrations/0003_hardening.sql', import.meta.url), 'utf8');
+const lockout = readFileSync(new URL('../supabase/migrations/0004_login_lockout.sql', import.meta.url), 'utf8');
 
 let db; let adminToken; let adminId; let counterToken; let sessionCode; let itemId;
 
@@ -56,6 +58,8 @@ before(async () => {
   `);
   await db.exec(schema.replace('create extension if not exists pgcrypto with schema extensions;', ''));
   await db.exec(api);
+  await db.exec(hardening);
+  await db.exec(lockout);
 });
 
 after(async () => { await db.close(); });
@@ -75,8 +79,18 @@ test('claim admin awal, lalu claim kedua ditolak', async () => {
 });
 
 test('login PIN salah gagal & tercatat; user baru wajib ganti PIN', async () => {
-  const bad = await rpc('so_login', { p_user_id: adminId, p_pin: '000000' }).catch((e) => e.message);
-  assert.match(String(bad), /PIN salah/);
+  // so_login mengembalikan {ok:false, code:'BAD_PIN'} (bukan exception) agar penghitung gagal tersimpan.
+  const bad = await rpc('so_login', { p_user_id: adminId, p_pin: '000000' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.code, 'BAD_PIN');
+  assert.match(String(bad.message), /PIN salah/);
+  // Penghitung gagal benar-benar tersimpan (tidak ter-rollback).
+  const prof = await q('select failed_attempts from public.profiles where id = $1', [adminId]);
+  assert.equal(prof[0].failed_attempts, 1, 'failed_attempts harus bertambah di DB');
+  // Login sukses mereset penghitung.
+  const okLogin = await rpc('so_login', { p_user_id: adminId, p_pin: '482913' });
+  assert.equal(okLogin.ok, true);
+  assert.equal((await q('select failed_attempts from public.profiles where id = $1', [adminId]))[0].failed_attempts, 0);
 
   const counter = await rpc('so_admin_add_user', { p_token: adminToken, p_name: 'Andi Counter', p_role: 'COUNTER', p_warehouse_code: 'PCL', p_pin: '735129' });
   assert.equal(counter.mustChangePin, true);
@@ -210,4 +224,41 @@ test('so_get_state hanya mengirim sesi gudang user & hash PIN hanya milik user s
   assert.equal(Object.keys(ngyState.sessions).length, 0);
   const err = await rpc('so_save_count', { p_token: ngyLogin.token, p_item_id: itemId, p_input_qty: 1, p_input_unit: 'Rim', p_note: '' }).catch((e) => e.message);
   assert.match(String(err), /gudang lain/);
+});
+
+test('hardening 0003: lockout per-user 5x, rate-limit per perangkat, so_ping_session', async () => {
+  // 1) Lockout per-user: 5 salah → akun terkunci 5 menit (penghitung tersimpan di DB).
+  for (let i = 0; i < 5; i += 1) {
+    const r = await rpc('so_login', { p_user_id: adminId, p_pin: '000000', p_client_key: `dev-lock-${i}` });
+    assert.equal(r.ok, false);
+  }
+  const locked = await rpc('so_login', { p_user_id: adminId, p_pin: '482913', p_client_key: 'dev-lock-x' });
+  assert.equal(locked.ok, false);
+  assert.equal(locked.code, 'LOCKED');
+  const lockRow = await q('select failed_attempts, locked_until from public.profiles where id = $1', [adminId]);
+  assert.ok(lockRow[0].locked_until, 'locked_until harus tersimpan');
+  await db.query('update public.profiles set failed_attempts = 0, locked_until = null where id = $1', [adminId]);
+
+  // 2) Rate-limit per perangkat: 25 percobaan gagal dari satu perangkat → perangkat diblokir,
+  //    tetapi perangkat lain tetap bisa login.
+  const users = await rpc('so_list_users', {});
+  for (let i = 0; i < 25; i += 1) {
+    const target = users[i % users.length];
+    const r = await rpc('so_login', { p_user_id: target.id, p_pin: '999999', p_client_key: 'dev-rate' });
+    if (r.ok === false) await db.query('update public.profiles set failed_attempts = 0, locked_until = null where failed_attempts > 0');
+  }
+  const blocked = await rpc('so_login', { p_user_id: adminId, p_pin: '482913', p_client_key: 'dev-rate' });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.code, 'DEVICE_LIMIT');
+  assert.match(String(blocked.message), /perangkat ini/i);
+
+  const ok = await rpc('so_login', { p_user_id: adminId, p_pin: '482913', p_client_key: 'dev-other' });
+  assert.equal(ok.ok, true);
+  assert.ok(ok.token, 'perangkat lain bisa login');
+
+  // 3) so_ping_session memvalidasi token.
+  const ping = await rpc('so_ping_session', { p_token: ok.token });
+  assert.equal(ping.valid, true);
+  assert.equal(ping.userId, adminId);
+  await assert.rejects(() => rpc('so_ping_session', { p_token: 'tidak-valid' }), /Sesi tidak valid/i);
 });

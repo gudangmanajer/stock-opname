@@ -165,9 +165,9 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
 
   async function seedDemoIfNeeded() {
     if (!demoMode || state.users.length > 0) return;
-    const { buildDemoState } = await import('../core/state.js');
+    const { buildDemoState, DEMO_PIN } = await import('../core/state.js');
     const demo = buildDemoState();
-    const pinHash = await hashPin('482913');
+    const pinHash = await hashPin(DEMO_PIN);
     demo.users = demo.users.map((u) => ({ ...u, pinHash, mustChangePin: false }));
     state = normalizeState(demo);
     persist();
@@ -175,6 +175,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
 
   return {
     kind: 'local',
+    demoPin: demoMode ? '482913' : null,
     identity: { key: stateKey, tokenKey },
 
     /** Pulihkan sesi lokal yang masih berlaku (untuk auto-login setelah refresh). */

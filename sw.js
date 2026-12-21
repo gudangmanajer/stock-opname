@@ -1,5 +1,5 @@
 /* Service worker Stock Opname — auto-generated saat build, jangan diedit manual. */
-const CACHE = 'so-cache-feda7eb7ed11';
+const CACHE = 'so-cache-7c36a6193d95';
 const ASSETS = [
   "index.html",
   "styles.css",
@@ -33,6 +33,11 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
+});
+
+// Terima perintah dari halaman untuk langsung mengaktifkan versi baru (tombol "Muat ulang").
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('fetch', (event) => {

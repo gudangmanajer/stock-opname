@@ -3,11 +3,12 @@
 Aplikasi stock opname gudang (mobile-first, offline-first) untuk menghitung stok fisik, mengonversi satuan (mis. Dus → Rim), memverifikasi selisih, mencatat barang temuan, dan mengekspor hasil (CSV/JSON).
 
 - **Tanpa CDN eksternal**: Tailwind di-compile, font Inter & ikon Lucide dibundel, SheetJS disajikan lokal (`vendor/xlsx.js`).
-- **Dua mode**: `local` (100% di perangkat lewat `localStorage`, default) dan `cloud` (Supabase: Auth + Postgres dengan RLS & RPC, fallback offline + outbox).
+- **Dua mode**: `local` (100% di perangkat via IndexedDB dengan cermin `localStorage`, default) dan `cloud` (Supabase: Postgres + RPC SECURITY DEFINER, fallback offline + outbox).
+- **Realtime & multi-tab**: polling adaptif + `BroadcastChannel`/`storage` event sinkron antar-tab; sesi divalidasi ringan lewat `so_ping_session`.
 - **Blind count untuk Counter**: stok sistem (`sysQty`) tidak dikirim server ke role `COUNTER` (ditegakkan di `item_json_for`), tidak ditampilkan di UI, dan tidak muncul di file ekspor.
-- **Keamanan**: PIN di-hash PBKDF2-SHA256 (100k iterasi, fallback SHA-256 JS murni untuk konteks non-HTTPS), lockout 5× salah → 5 menit, sesi wajib ganti PIN saat login pertama, semua data dirender dengan `textContent` (tanpa `innerHTML` dinamis).
+- **Keamanan**: PIN di-hash PBKDF2-SHA256 (100k iterasi, fallback SHA-256 JS murni untuk konteks non-HTTPS), lockout 5× salah → 5 menit per user **dan** rate-limit per perangkat (`p_client_key`), sesi wajib ganti PIN saat login pertama, semua data dirender dengan `textContent` (tanpa `innerHTML` dinamis), CSP ketat di `index.html` (hanya `script-src 'self'`, `connect-src` ke Supabase).
 
-Mode demo hanya aktif jika `window.SO_DEMO_MODE === true` di-set sebelum `app.js` dieksekusi (mis. di konsol: set flag sebelum reload, atau di salinan `index.html` khusus uji). Semua user demo ber-PIN `482913` dengan data contoh PCL/NGY. **Jangan aktifkan di build produksi.**
+Mode demo bisa diaktifkan dari UI: tombol **Masuk Mode Demo** di layar login (serta toggle di layar Pengaturan koneksi), atau `window.SO_DEMO_MODE === true` sebelum `app.js` dieksekusi untuk build uji. Semua user demo ber-PIN `482913` dengan data contoh PCL/NGY. **Jangan aktifkan di build produksi.**
 
 ## Struktur
 
@@ -24,7 +25,10 @@ src/
     importer.js          Import .xlsx/.xls/.csv via xlsx lazy (script lokal)
     state.js             Bentuk state v2, validasi/normalisasi, seed demo
     mappers.js           DTO Supabase → model klien
-    jsonStore.js         Baca/tulis localStorage aman
+    idbStore.js          Adapter IndexedDB (KV `so-kv`) dengan fallback memori
+    jsonStore.js         Penyimpanan berlapis: IndexedDB → mirror localStorage → memori
+    realtime.js          Polling adaptif, backoff, BroadcastChannel lintas-tab
+    report.js            Rekap per area/sub gudang (CSV & HTML cetak/PDF)
     opQueue.js           Antrean operasi offline (retry, backoff, pause, dead-letter)
     errors.js            AppError
   backends/
@@ -34,6 +38,7 @@ src/
   ui/
     view.js              Helper DOM `h()` aman, ikon Lucide subset, label
     authView.js          Layar login / klaim admin / ganti PIN / koneksi
+    exportView.js        Sheet ekspor (CSV, JSON, rekap CSV, ringkasan PDF)
   utils/
     format.js, html.js   Format tanggal/angka, escape, validasi URL
 scripts/
@@ -42,6 +47,8 @@ scripts/
 supabase/migrations/
   0001_schema.sql        Skema ternormalisasi + RLS + helper private.*
   0002_api.sql           RPC (so_bootstrap, so_login, so_get_state, so_count_item, ...) + revoke/grant
+  0003_hardening.sql     Rate-limit login per perangkat + RPC ringan so_ping_session
+  0004_login_lockout.sql Perbaikan so_login: kegagalan dikembalikan sebagai JSON (lockout tersimpan)
 tests/                   Uji unit, E2E DOM (happy-dom), dan uji SQL (PGlite)
 ```
 
@@ -103,6 +110,8 @@ Arahkan Core Framework Preset ke "Other" dan aktifkan SPA rewrite hanya bila per
 2. Jalankan migrasi secara berurutan di SQL Editor (atau `supabase db push`):
    - `supabase/migrations/0001_schema.sql`
    - `supabase/migrations/0002_api.sql`
+   - `supabase/migrations/0003_hardening.sql`
+   - `supabase/migrations/0004_login_lockout.sql`
 3. Isi `config.js` di root:
 
    ```js
@@ -112,7 +121,7 @@ Arahkan Core Framework Preset ke "Other" dan aktifkan SPA rewrite hanya bila per
    };
    ```
 
-   Lalu hapus komentar `<script src="./config.js"></script>` di `index.html`. Bila `config.js` tidak diisi/URL kosong, aplikasi berjalan di mode `local`.
+   `index.html` sudah memuat `config.js` (jika URL kosong, aplikasi otomatis berjalan di mode `local`).
 4. Login pertama: karena belum ada admin, aplikasi menampilkan layar **Buat Admin** (nama, gudang, PIN 6 digit). Admin bisa menambah staf di panel **Admin → Staf & PIN**; staf wajib mengganti PIN saat login pertama.
 5. Migrasi ini membuat fungsi `so_*` di schema `public` dan mencabut eksekusi `anon`/`authenticated` dari helper `private.*`. Jangan buat kebijakan RLS baru tanpa memahami `item_json_for` — di sanalah `sysQty` disembunyikan dari `COUNTER`.
 
@@ -132,7 +141,8 @@ Sesi berstatus `LOCKED`/`CLOSED` menolak semua perubahan (ditegakkan di klien da
 ## Keamanan & privasi
 
 - PIN tidak pernah disimpan/dikirim dalam bentuk plaintext. Hash memakai `pbkdf2-sha256$<iterasi>$<salt>$<hash>`; di cloud, `so_get_state` hanya mengirim `pinHash` milik user yang sedang login.
-- Lockout login: 5 percobaan salah → kunci 5 menit per user (klien & RPC).
+- Lockout login: 5 percobaan salah → kunci 5 menit per user (klien & RPC), ditambah rate-limit 25 percobaan / 5 menit per ID perangkat di server (`so_login(..., p_client_key)`). `so_login` mengembalikan `{ok:false, code, message}` untuk kegagalan (bukan exception) agar penghitung lockout benar-benar tersimpan di DB.
+- CSP (`index.html`): `default-src 'self'`; `script-src 'self'` (tanpa inline/eval); `connect-src` hanya `self` + `https://*.supabase.co`/`wss://`; `frame-src 'self' blob:` untuk cetak ringkasan lewat iframe tersembunyi (tanpa popup / `document.write`).
 - Semua teks dinamis dirender via `document.createTextNode`/`textContent`; `index.html` tidak memuat inline script/handler (ramah CSP). Bila Anda memasang CSP header, `script-src 'self'` sudah cukup (tidak ada eval di produksi).
 - Ekspor CSV memakai `sanitizeCsvCell` (menetralkan `=`, `+`, `-`, `@` sebagai formula injection) dan `\r\n` escaping.
 - URL arsip di Pengaturan hanya menerima `http(s)` (menolak `javascript:`/`data:`), ditampilkan dengan `rel="noopener noreferrer"`.
@@ -144,11 +154,31 @@ Sesi berstatus `LOCKED`/`CLOSED` menolak semua perubahan (ditegakkan di klien da
 - `npm run build` harus dijalankan sebelum `npm run test:e2e` karena `index.html` dan artefak build (manifest/sw/ikon) divalidasi oleh uji higiene build.
 - `tests/verify-storage.test.mjs` menguji ketahanan penyimpanan: JSON korup, kuota `localStorage` penuh, normalisasi state rusak, dan pengaman agar Admin tidak bisa kehilangan izin inti lewat data lokal yang dimanipulasi.
 
+## Ekspor & laporan
+
+Menu **Ekspor** membuka sheet 4 opsi:
+
+| Opsi | Isi |
+| --- | --- |
+| Laporan Detail — CSV | Semua item (kolom stok sistem & selisih hanya bila `canExportSystemQty`) |
+| Laporan Detail — JSON | Data mentah untuk integrasi/arsip |
+| Rekap per Area — CSV | Jumlah item, belum SO, dihitung, varian, terverifikasi, selisih, progres per area & sub gudang |
+| Rekap Ringkasan — PDF (cetak) | Halaman HTML mandiri dicetak lewat iframe tersembunyi → "Simpan sebagai PDF" |
+
+Blind count tetap ditegakkan di laporan: tanpa izin `canExportSystemQty`, kolom selisih tidak dihitung sama sekali (`buildSummary` tidak pernah menghasilkan angka sistem di file).
+
+## Performa
+
+- Daftar item > 60 baris memakai virtualisasi ringan (hanya merender baris di sekitar viewport; `content-visibility: auto` untuk baris lain) sehingga sesi ribuan item tetap responsif.
+- Polling cloud adaptif: 25 dtk normal, 6 dtk selama 45 dtk setelah ada tulisan lokal, backoff 5→60 dtk saat gagal, dan langsung sinkron saat tab kembali terlihat / online.
+- `prefers-reduced-motion` dihormati (animasi dinonaktifkan).
+- Prompt "Versi baru tersedia" muncul saat service worker mendeteksi update (`SKIP_WAITING` → reload).
+
 ## Keterbatasan & pekerjaan lanjutan
 
-- Mode `local`: PIN hash disimpan di `localStorage` perangkat — cocok untuk demo/1 perangkat, bukan kontrol akses multi-pengguna sejati. Gunakan mode `cloud` untuk data bersama.
-- Realtime multi-perangkat belum memakai Supabase Realtime; sinkronisasi terjadi saat refresh/login/online event.
+- Mode `local`: PIN hash disimpan di perangkat (IndexedDB + cermin `localStorage`) — cocok untuk demo/1 perangkat, bukan kontrol akses multi-pengguna sejati. Gunakan mode `cloud` untuk data bersama.
+- Realtime multi-perangkat di mode cloud memakai polling + `so_ping_session` (bukan Supabase Realtime websocket), interval minimum 8 dtk.
 - Scan barcode memakai `BarcodeDetector` (Chromium Android); perangkat tanpa API itu bisa memasukkan kode manual.
-- Belum ada uji beban/kinerja untuk sesi > 5000 item.
-- Mode `local` tidak memakai IndexedDB (state disimpan di `localStorage`, kapasitas ±5 MB per origin). Untuk sesi sangat besar atau multi-tab intensif, gunakan mode `cloud`.
-- Belum ada laporan selisih per area/ekspor PDF ringkasan (ekspor saat ini CSV & JSON).
+- Uji beban (`tests/load.test.mjs`) hanya membuktikan skala logika domain (5000 item) di Node, bukan pengukuran frame-rate di perangkat nyata.
+- `storageInfo()` menampilkan perkiraan pemakaian IDB/localStorage; belum ada tombol kompak/bersihkan data lama di UI.
+- Rate-limit login per perangkat memakai ID acak yang disimpan di perangkat (bisa dihapus pengguna) — bukan pengganti WAF/edge rate-limit.

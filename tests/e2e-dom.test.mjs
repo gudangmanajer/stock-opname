@@ -169,6 +169,10 @@ test('4) Blind count Counter: input Dus dikonversi, status disamarkan, sysQty ti
   app.window.__lastBlob = null;
   app.click(qs(document, '#nav-EXPORT'));
   await wait(60);
+  assert.equal(qs(document, '#exportSheetModal').hidden, false, 'sheet ekspor terbuka');
+  assert.ok(qs(document, '#exportSheet').textContent.includes('blind count'), 'info blind count tampil di sheet');
+  app.click(qs(document, '#btnExportCsv'));
+  await wait(60);
   const csv = await lastCsv(app);
   assert.ok(csv.length > 0, 'file CSV dibuat');
   assert.ok(csv.includes('Qty Fisik'), 'CSV berisi qty fisik');

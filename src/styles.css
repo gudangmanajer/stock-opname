@@ -133,3 +133,17 @@ nav.app-nav {
 input, select, button, textarea { font-family: inherit; }
 
 [hidden] { display: none !important; }
+
+/* ---------- Daftar item: virtualisasi ringan & performa ---------- */
+.vlist { position: relative; }
+.vlist-spacer { width: 100%; pointer-events: none; }
+.vlist-window {
+  position: absolute; top: 0; left: 0; right: 0;
+  display: flex; flex-direction: column; gap: 8px;
+  will-change: transform;
+}
+.vlist-row { content-visibility: auto; contain-intrinsic-size: auto 62px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

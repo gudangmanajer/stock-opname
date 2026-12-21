@@ -152,6 +152,11 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Terima perintah dari halaman untuk langsung mengaktifkan versi baru (tombol "Muat ulang").
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
