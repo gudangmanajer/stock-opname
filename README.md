@@ -104,6 +104,16 @@ npm run build:vercel   # dipakai sebagai buildCommand di project Vercel
 
 **HTTPS wajib** untuk service worker, kamera (scan barcode), dan WebCrypto.
 
+## Produksi (Vercel)
+
+- URL: **https://stock-opname-gamma.vercel.app/**
+- Project Vercel: `stock-opname` (team `team_PKCfGaptYSw9VDQoLZX7QyVQ`), framework preset `vite` (build command kustom `npm run build:vercel`, output `dist/`).
+- Env var: `SO_DEPLOY_REF=arena/f1b50ab6-stock-opname` (dipakai bootstrap hanya bila source tidak lengkap).
+- Koneksi Supabase aktif lewat `config.js` (project `fizzzcpyniqxncogiedj`).
+- **Auto-deploy on push belum aktif** karena Vercel GitHub App belum terpasang di akun GitHub `gudangmanajer`. Pilihan:
+  1. Pasang Vercel GitHub App di GitHub → import repo → auto-deploy setiap push, atau
+  2. Deploy manual dari sini: connector Vercel `create_deployment` dengan `git_source: {type: "github", repo: "gudangmanajer/stock-opname", repoId: 1502895828, ref: "<branch>"}` ke project `prj_B9LSAQTrOoswBZkAFnOXx2CmXjNV`.
+
 ## Mode cloud (Supabase)
 
 1. Buat project Supabase.
