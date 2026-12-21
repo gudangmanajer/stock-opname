@@ -73,19 +73,13 @@ Pratinjau lokal: sajikan folder root dengan server statis apa pun, mis. `npx ser
 
 Build menghasilkan situs statis; tidak butuh server runtime. Jalankan `npm run build` lalu deploy root folder (tanpa `node_modules/`, `src/`, `tests/`).
 
-**Vercel** — `vercel.json` minimal:
+**Vercel** — repo sudah menyertakan `vercel.json` (framework `null`, `buildCommand: npm run build`, `outputDirectory: "."`). Cukup hubungkan repo lalu deploy; `vercel.json` sekaligus memasang:
 
-```json
-{
-  "buildCommand": "npm run build",
-  "outputDirectory": ".",
-  "installCommand": "npm install",
-  "framework": null
-}
-```
+- Header **CSP** (sama dengan meta di `index.html`) + `X-Content-Type-Options`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy` (`camera=(self)` untuk scan barcode, mikrofon/lokasi dimatikan), `Cross-Origin-Opener-Policy`.
+- `Cache-Control: no-cache, must-revalidate` untuk `index.html`, `config.js`, `register-sw.js`, dan `manifest.webmanifest`; `no-store` untuk `sw.js`; `must-revalidate` untuk `app.js`/`styles.css`/aset (hash SW berubah tiap build sehingga cache lama otomatis dibuang).
+- `Content-Type: application/manifest+json` untuk manifest.
 
-Arahkan Core Framework Preset ke "Other" dan aktifkan SPA rewrite hanya bila perlu (aplikasi ini single page tanpa router path). `sw.js`, `manifest.webmanifest`, dan `app.js` disajikan apa adanya; pastikan header cache `sw.js` tidak agresif (Vercel default sudah `no-cache` untuk SW pada paket standar, atau tambahkan `headers`:
-`{ "source": "/sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }`). Karena SW membungkus aset dengan cache bernama `so-cache-<hash>` (hash berubah tiap build), deploy pertama akan mengganti cache lama otomatis.
+Deploy via Vercel CLI (`vercel --prod`) atau GitHub integration. Karena repo adalah monorepo kecil dengan artefak build ikut di-commit, Vercel tidak perlu konfigurasi tambahan.
 
 **Netlify** — `netlify.toml`:
 
