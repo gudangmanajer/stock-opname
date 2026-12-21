@@ -85,7 +85,7 @@ Deploy via Vercel CLI (`vercel --prod`) atau GitHub integration. Bila project Ve
 npm run build:vercel   # dipakai sebagai buildCommand di project Vercel
 ```
 
-`scripts/vercel-bootstrap.mjs` menjalankan build lokal bila source lengkap ada; jika hanya sebagian file yang diunggah, ia mengunduh tarball repo publik (`SO_DEPLOY_REPO`, `SO_DEPLOY_REF`) lalu menyalin artefak build yang di-commit (app.js, styles.css, fonts/, icons/, vendor/, sw.js) ke direktori kerja. Setelah repo ter-link ke GitHub App Vercel, `buildCommand` boleh dikembalikan ke `npm run build`.
+`scripts/vercel-bootstrap.mjs` menjalankan build lokal bila source lengkap ada; jika hanya sebagian file yang diunggah, ia mengunduh tarball repo publik (`SO_DEPLOY_REPO`, `SO_DEPLOY_REF`) lalu menyalin artefak build yang di-commit (app.js, styles.css, fonts/, icons/, vendor/, sw.js) ke folder `dist/` (outputDirectory Vercel). Setelah repo ter-link ke GitHub App Vercel, `buildCommand` boleh dikembalikan ke `npm run build` dengan `outputDirectory: "."`.
 
 **Netlify** — `netlify.toml`:
 
