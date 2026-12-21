@@ -88,8 +88,16 @@ if (existsSync(join(root, 'src', 'app.js')) && existsSync(join(root, 'scripts', 
     const data = tar.subarray(start, start + size);
     off = start + Math.ceil(size / 512) * 512;
     if (type === 'x') {
-      const m = data.toString('utf8').match(/[0-9]+ path=([^\n]*)\n/);
-      pax = m ? m[1] : null;
+      // PAX extended header: baris berformat "<panjang> path=<nama>\n"
+      const text = data.toString('utf8');
+      const at = text.indexOf(' path=');
+      if (at >= 0) {
+        const rest = text.slice(at + 6);
+        const nl = rest.indexOf(String.fromCharCode(10));
+        pax = nl >= 0 ? rest.slice(0, nl) : rest;
+      } else {
+        pax = null;
+      }
       continue;
     }
     if (type !== '0' && type !== nul) { pax = null; continue; }
