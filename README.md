@@ -79,7 +79,13 @@ Build menghasilkan situs statis; tidak butuh server runtime. Jalankan `npm run b
 - `Cache-Control: no-cache, must-revalidate` untuk `index.html`, `config.js`, `register-sw.js`, dan `manifest.webmanifest`; `no-store` untuk `sw.js`; `must-revalidate` untuk `app.js`/`styles.css`/aset (hash SW berubah tiap build sehingga cache lama otomatis dibuang).
 - `Content-Type: application/manifest+json` untuk manifest.
 
-Deploy via Vercel CLI (`vercel --prod`) atau GitHub integration. Karena repo adalah monorepo kecil dengan artefak build ikut di-commit, Vercel tidak perlu konfigurasi tambahan.
+Deploy via Vercel CLI (`vercel --prod`) atau GitHub integration. Bila project Vercel belum ter-link ke GitHub App (pemasangan repo belum diizinkan), gunakan skrip bootstrap:
+
+```bash
+npm run build:vercel   # dipakai sebagai buildCommand di project Vercel
+```
+
+`scripts/vercel-bootstrap.mjs` menjalankan build lokal bila source lengkap ada; jika hanya sebagian file yang diunggah, ia mengunduh tarball repo publik (`SO_DEPLOY_REPO`, `SO_DEPLOY_REF`) lalu menyalin artefak build yang di-commit (app.js, styles.css, fonts/, icons/, vendor/, sw.js) ke direktori kerja. Setelah repo ter-link ke GitHub App Vercel, `buildCommand` boleh dikembalikan ke `npm run build`.
 
 **Netlify** — `netlify.toml`:
 

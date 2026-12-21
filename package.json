@@ -12,7 +12,8 @@
     "test": "node --test tests/*.test.mjs",
     "test:unit": "node --test tests/domain.test.mjs tests/auth.test.mjs tests/infra.test.mjs",
     "test:e2e": "node --test tests/e2e-dom.test.mjs",
-    "test:db": "node --test tests/supabase-api.test.mjs"
+    "test:db": "node --test tests/supabase-api.test.mjs",
+    "build:vercel": "node scripts/vercel-bootstrap.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1"
