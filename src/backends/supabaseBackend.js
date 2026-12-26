@@ -251,9 +251,13 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
     },
 
     async claimAdmin({ name, warehouseCode, warehouseName, pin }) {
+      // Migrasi 0005: so_claim_admin juga membuat sesi, jadi respons memuat token.
+      // (Versi lama hanya mengembalikan objek user; app.js punya fallback login.)
       const res = await rpc('so_claim_admin', {
         p_name: name, p_warehouse_code: warehouseCode, p_warehouse_name: warehouseName, p_pin: pin,
+        p_client_key: deviceKey(),
       });
+      if (res && res.ok === false) throw new AppError(res.message || 'Gagal membuat admin.');
       return res;
     },
 

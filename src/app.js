@@ -289,13 +289,29 @@ async function handleClaimAdmin(payload) {
   ctx.authError = '';
   showAuth('claim-admin');
   try {
-    const res = await ctx.backend.claimAdmin(payload);
+    let res = await ctx.backend.claimAdmin(payload);
+    // Kompatibilitas: so_claim_admin versi lama hanya mengembalikan objek user (tanpa token),
+    // sehingga klien tertahan di layar Setup Admin padahal admin sudah terbuat.
+    if (!res || !res.token) {
+      const userId = res?.id || res?.user?.id;
+      if (!userId) throw new Error('Admin dibuat, tetapi sesi tidak terbentuk. Silakan login.');
+      res = await ctx.backend.login(userId, payload.pin);
+    }
     if (ctx.backend.kind === 'cloud') writeJson(SESSION_KEY, { token: res.token, backend: 'cloud' });
     ctx.token = res.token;
     const statePayload = await ctx.backend.getState(res.token);
     await onAuthenticated(statePayload);
   } catch (err) {
-    showAuthError(String(err?.message || 'Gagal membuat admin.'));
+    const msg = String(err?.message || 'Gagal membuat admin.');
+    if (/admin sudah ada/i.test(msg)) {
+      // Admin sudah dibuat sebelumnya (mis. klik ganda / percobaan sebelumnya berhasil di server).
+      // Segarkan daftar user lalu arahkan ke layar login.
+      try { ctx.authUsers = (await ctx.backend.bootstrap()).users || ctx.authUsers; } catch { /* tetap lanjut */ }
+      ctx.authUsers = (ctx.authUsers || []).length ? ctx.authUsers : [];
+      showAuthError(ctx.authUsers.length ? 'Admin sudah ada. Silakan login dengan PIN Anda.' : 'Admin sudah ada. Minta admin menambah user.');
+      return;
+    }
+    showAuthError(msg);
   }
 }
 

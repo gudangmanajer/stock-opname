@@ -63,6 +63,20 @@ test('1) Setup admin pertama → main app tampil, PIN tersimpan sebagai hash (bu
   assert.ok(qs(document, '#sessionSelect').options.length >= 1, 'sesi otomatis dibuat');
 });
 
+test('1b) klaim admin yang hanya mengembalikan user (tanpa token) → app login otomatis', async () => {
+  const app = await bootApp();
+  const ctx = app.window.__so.ctx;
+  const orig = ctx.backend.claimAdmin.bind(ctx.backend);
+  // Simulasikan so_claim_admin versi lama: membuat admin tapi tidak mengembalikan token.
+  ctx.backend.claimAdmin = async (payload) => {
+    const r = await orig(payload);
+    return { id: r.user?.id ?? r.id, name: payload.name, role: 'ADMIN', warehouseCode: payload.warehouseCode };
+  };
+  await claimAdmin(app);
+  assert.ok(qs(app.document, '#authScreen').classList.contains('hidden'), 'auth screen harus tertutup');
+  assert.equal(qs(app.document, '#mainApp').classList.contains('hidden'), false, 'harus langsung masuk aplikasi');
+});
+
 test('2) PIN lemah ditolak saat setup; logout → login PIN salah → lockout setelah 5x', async () => {
   const app = await bootApp();
   const { document } = app;
