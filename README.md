@@ -137,6 +137,32 @@ npm run build:vercel   # dipakai sebagai buildCommand di project Vercel
 
 Pemulihan saat offline: backend cloud menyimpan cache baca (`so_cloud_v2_cache`) dan antrean operasi (`so_cloud_v2_outbox`: hitung, verifikasi, tambah temuan, ubah satuan). Saat koneksi kembali, antrean dikirim ulang berurutan dengan idempotency key (`op_id`).
 
+## Upload data master (menu **Upload Data**)
+
+Semua unggahan menerima `.xlsx` / `.xls` / `.csv` (sheet pertama, baris 1 = header) dan
+menulis ke gudang aktif. Nama kolom tidak peka huruf besar/spasi (`Kode Barang` =
+`kode_barang` = `KodeBarang`), dan tersedia tombol **Unduh template CSV** untuk tiap jenis.
+
+| Jenis | Kolom | Keterangan |
+|---|---|---|
+| **Stok Harian** | Kode Barang · Nama Barang · Kategori · Satuan · Qty · Harga Jual | Acuan data sistem. Kode barang sama → baris diperbarui (upsert). Qty/harga boleh `1.250` / `2.500,50`. |
+| **Stok per Area** | Kode Barang · Nama Barang · Area · (Sub Gudang) | Sebaran lokasi. **Satu barang boleh di banyak area/sub gudang** — setiap baris menjadi satu item terpisah saat sesi diisi. Kolom `Qty` opsional bila stok per area diketahui; `A-01:Sub A` juga diterima. Sub gudang & area dibuat otomatis. |
+| **Master Konversi** | Kode Barang · Satuan · TBA | `TBA` (*to base amount*) = jumlah satuan dasar per 1 satuan, mis. `Box` `TBA 12` → 1 Box = 12 Pcs. Berlaku untuk semua item sesi barang tersebut. |
+
+Setelah master terisi, tombol **“Isi Item Sesi … dari Master”** membentuk item sesi aktif:
+
+1. Ambil semua baris **Stok Harian** gudang aktif.
+2. Buat satu item per (barang × area/sub gudang) dari **Stok per Area**; barang tanpa baris area menjadi satu item tanpa area.
+3. Qty sistem per item: `Qty` area → qty master (hanya pada area pertama) → 0.
+4. Satuan dari **Master Konversi** ditautkan ke setiap item.
+5. Item yang sudah dihitung (`COUNTED`/`VARIAN`/`VERIFIED`) tidak ditimpa (dihitung “dilewati”).
+
+## Gudang aktif & akses semua gudang
+
+- Tampilan aplikasi mengikuti **gudang utama user yang login**.
+- **Admin** mendapat pemilih gudang di header (izin `allWarehouses`) sehingga dapat melihat & mengelola data gudang mana pun; pilihan ini juga menentukan gudang tujuan unggahan master.
+- Role lain tetap terkunci pada gudangnya (ditegakkan di RPC/backend lokal).
+
 ## Alur peran
 
 | Role | Bisa | Tidak bisa |

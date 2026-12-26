@@ -98,9 +98,13 @@ test('3) Admin membuat area + tambah staf; hitung dengan konversi satuan via dro
   const app = await bootApp();
   const { document } = app;
   await claimAdmin(app);
-  // Buka panel admin → gudang → simpan sub/area
+  // Buka panel admin → Pengaturan → List Gudang → simpan sub/area
   app.click(qs(document, '#btnOpenAdmin'));
   await wait(60);
+  app.click(qsa(document, '#adminTabs button').find((b) => b.textContent === 'Pengaturan'));
+  await wait(40);
+  app.click(qsa(document, '#settingsTabs button').find((b) => b.textContent === 'List Gudang'));
+  await wait(40);
   const gudangBox = qs(document, '#adminTabContent');
   const inputs = qsa(gudangBox, 'input');
   // inputs: [nama, subs, areas, kodeBaru, namaBaru]
@@ -110,9 +114,11 @@ test('3) Admin membuat area + tambah staf; hitung dengan konversi satuan via dro
   await wait(80);
   app.click(qs(document, '[data-close-modal="adminModal"]'));
 
-  // Tambah staf
+  // Tambah staf (Pengaturan → Staf & PIN)
   app.click(qs(document, '#btnOpenAdmin'));
-  app.click(qsa(document, '#adminTabs button').find((b) => b.textContent === 'Staf & PIN'));
+  app.click(qsa(document, '#adminTabs button').find((b) => b.textContent === 'Pengaturan'));
+  await wait(40);
+  app.click(qsa(document, '#settingsTabs button').find((b) => b.textContent === 'Staf & PIN'));
   await wait(40);
   const usersBox = qs(document, '#adminTabContent');
   const addInputs = qsa(usersBox, 'input');

@@ -91,9 +91,9 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
     return token;
   }
 
-  async function refreshState({ notify = true } = {}) {
+  async function refreshState({ notify = true, warehouse = null } = {}) {
     if (!token) return null;
-    const payload = await rpc('so_get_state', { p_token: token });
+    const payload = await rpc('so_get_state', { p_token: token, p_warehouse: warehouse });
     const parsed = stateFromServer(payload);
     const prev = lastState;
     lastState = parsed;
@@ -291,10 +291,10 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
       return true;
     },
 
-    async getState(t) {
+    async getState(t, opts) {
       token = t || token;
       try {
-        const parsed = await refreshState({ notify: false });
+        const parsed = await refreshState({ notify: false, warehouse: opts?.warehouse || null });
         startPolling();
         return parsed;
       } catch (err) {
@@ -398,6 +398,25 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
       await refreshState({ notify: true });
       return true;
     },
+    /* ---------------- Master data (Upload Data) ---------------- */
+
+    async masterUpload(_t, kind, rows, opts) {
+      const res = await rpc('so_master_upload', {
+        p_token: authToken(), p_kind: kind, p_rows: rows, p_warehouse: opts?.warehouse || null,
+      });
+      return res;
+    },
+
+    async masterSummary(_t, opts) {
+      return rpc('so_master_summary', { p_token: authToken(), p_warehouse: opts?.warehouse || null });
+    },
+
+    async generateItemsFromMaster(_t, sessionCode) {
+      const res = await rpc('so_master_generate_items', { p_token: authToken(), p_session_code: sessionCode });
+      await refreshState({ notify: true });
+      return res;
+    },
+
     async importItems(_t, sessionCode, rows) {
       const res = await rpc('so_import_items', {
         p_token: authToken(), p_session_code: sessionCode, p_items: rows,
@@ -426,9 +445,9 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
     pendingCount: () => queue.pendingCount(),
     pendingOps: () => queue.pendingOps(),
     flushQueue: () => queue.flush(),
-    async refresh() {
+    async refresh(opts) {
       try {
-        return await refreshState({ notify: true });
+        return await refreshState({ notify: true, warehouse: opts?.warehouse || null });
       } catch (err) {
         if (err?.pauseQueue) await handleSessionExpired();
         throw err;

@@ -14,9 +14,10 @@ import { normalizeState, emptyState } from './core/state.js';
 import { getUnitOptions, factorForUnit, toBaseQty } from './core/units.js';
 import { parseQty } from './core/qty.js';
 import { applyCount, applyVerify, canVerifyRole } from './core/items.js';
-import { sessionCodeFor, nextSessionCode, sessionsForWarehouse, defaultSessionForUser } from './core/sessions.js';
+import { sessionCodeFor, nextSessionCode, sessionsForWarehouse } from './core/sessions.js';
 import { buildCsv, buildJson, downloadBlob, safeFileName } from './core/export.js';
-import { parseSpreadsheetFile, mapRowsToItems } from './core/importer.js';
+import { parseSpreadsheetFile } from './core/importer.js';
+import { UPLOAD_KINDS, UPLOAD_LABELS, UPLOAD_COLUMNS, mapUploadRows, templateCsv } from './core/masterData.js';
 import { buildSummaryCsv, buildSummaryHtml } from './core/report.js';
 import { createRealtime } from './core/realtime.js';
 import { formatDateTime, formatQty, formatSigned, debounce } from './utils/format.js';
@@ -41,7 +42,11 @@ const ctx = {
   state: normalizeState(emptyState()),
   connection: null,
   pendingLogin: null,
-  ui: { view: 'FORM_SO', filter: 'ALL', subWarehouse: 'ALL', areas: [], search: '', adminTab: 'GUDANG', countItemId: null, verifyItemId: null, hiddenIds: new Set() },
+  ui: {
+    view: 'FORM_SO', filter: 'ALL', subWarehouse: 'ALL', areas: [], search: '',
+    adminTab: 'UPLOAD', settingsTab: 'GUDANG', uploadKind: 'stock', whCode: null,
+    countItemId: null, verifyItemId: null, hiddenIds: new Set(),
+  },
   sync: { online: true, pending: 0, message: '' },
   authBusy: false,
   authError: '',
@@ -452,6 +457,7 @@ function applyStatePayload(payload) {
 
   const payloadUser = payload.user ? { ...payload.user } : (ctx.user ? { id: ctx.user.id } : null);
   ctx.user = mergeUser(payloadUser);
+  if (payload.activeWarehouse) ctx.ui.whCode = payload.activeWarehouse;
   if (ctx.user && !ctx.state.users.some((u) => u.id === ctx.user.id)) ctx.state.users.push(ctx.user);
 }
 
@@ -522,12 +528,13 @@ async function onAuthenticated(payload, { skipPrefsPersist = false } = {}) {
   ctx.ui.hiddenIds = new Set();
 
   const prefs = loadPrefsFor(ctx.user);
-  const availableSessions = sessionsForWarehouse(ctx.state.sessions, ctx.user.warehouseCode);
-  const wanted = prefs?.sessionCode && ctx.state.sessions[prefs.sessionCode] && ctx.state.sessions[prefs.sessionCode].warehouseCode === ctx.user.warehouseCode
+  if (!ctx.ui.whCode) ctx.ui.whCode = ctx.user.warehouseCode;
+  const whCode = activeWarehouseCode();
+  const availableSessions = sessionsForWarehouse(ctx.state.sessions, whCode);
+  const wanted = prefs?.sessionCode && ctx.state.sessions[prefs.sessionCode] && ctx.state.sessions[prefs.sessionCode].warehouseCode === whCode
     ? prefs.sessionCode
     : null;
-  const def = defaultSessionForUser(ctx.state.sessions, ctx.user);
-  ctx.ui.sessionCode = wanted || def?.code || sessionCodeFor(ctx.user.warehouseCode);
+  ctx.ui.sessionCode = wanted || availableSessions[0]?.code || sessionCodeFor(whCode);
   ctx.ui.subWarehouse = 'ALL';
   ctx.ui.areas = [];
   ctx.ui.filter = prefs?.filter === 'PENDING' ? 'PENDING' : 'ALL';
@@ -546,14 +553,15 @@ async function onAuthenticated(payload, { skipPrefsPersist = false } = {}) {
 
 async function ensureSessionExists() {
   if (!ctx.user) return;
-  const list = sessionsForWarehouse(ctx.state.sessions, ctx.user.warehouseCode);
+  const whCode = activeWarehouseCode();
+  const list = sessionsForWarehouse(ctx.state.sessions, whCode);
   if (list.length > 0) {
     if (!ctx.state.sessions[ctx.ui.sessionCode]) ctx.ui.sessionCode = list[0].code;
     return;
   }
-  const code = sessionCodeFor(ctx.user.warehouseCode);
+  const code = sessionCodeFor(whCode);
   try {
-    const res = await ctx.backend.createSession(ctx.token, ctx.user.warehouseCode, code, '');
+    const res = await ctx.backend.createSession(ctx.token, whCode, code, '');
     if (res) {
       ctx.state.sessions[res.code] = {
         id: res.id || res.code, code: res.code, warehouseCode: res.warehouseCode, status: res.status || 'OPEN',
@@ -725,8 +733,20 @@ function currentSession() {
   return ctx.state.sessions[ctx.ui.sessionCode] || null;
 }
 
+/**
+ * Kode gudang aktif. Default: gudang utama user yang login (poin 5).
+ * Admin dengan izin `allWarehouses` boleh berpindah ke gudang lain (poin 4).
+ */
+function activeWarehouseCode() {
+  const p = perms();
+  const wanted = ctx.ui.whCode;
+  if (p.allWarehouses && wanted && ctx.state.warehouses.some((w) => w.code === wanted)) return wanted;
+  return ctx.user?.warehouseCode || '';
+}
+
 function warehouse() {
-  return ctx.state.warehouses.find((w) => w.code === ctx.user?.warehouseCode) || ctx.state.warehouses[0] || null;
+  const code = activeWarehouseCode();
+  return ctx.state.warehouses.find((w) => w.code === code) || ctx.state.warehouses[0] || null;
 }
 
 function renderAll() {
@@ -743,13 +763,15 @@ function renderAll() {
 
 function renderHeader() {
   const p = perms();
-  const wh = ctx.state.warehouses.find((w) => w.code === ctx.user.warehouseCode);
-  qs('#headerUserInfo').textContent = `${ctx.user.name} • ${ROLE_LABEL[ctx.user.role] || ctx.user.role} • ${wh ? `${wh.code} — ${wh.name}` : ctx.user.warehouseCode}`;
+  const whCode = activeWarehouseCode();
+  const wh = ctx.state.warehouses.find((w) => w.code === whCode);
+  qs('#headerUserInfo').textContent = `${ctx.user.name} • ${ROLE_LABEL[ctx.user.role] || ctx.user.role} • ${wh ? `${wh.code} — ${wh.name}` : whCode}`;
   qs('#btnOpenAdmin').hidden = !p.settings;
   qs('#mview-VARIANT').hidden = !p.variant;
   qs('#nav-VARIANT').hidden = !p.variant;
+  renderWarehouseSwitch(p, whCode);
 
-  const sessList = sessionsForWarehouse(ctx.state.sessions, ctx.user.warehouseCode);
+  const sessList = sessionsForWarehouse(ctx.state.sessions, whCode);
   const sel = qs('#sessionSelect');
   setChildren(sel, sessList.map((s) => h('option', { value: s.code, selected: s.code === ctx.ui.sessionCode },
     `${s.code} • ${SESSION_STATUS_LABEL[s.status] || s.status}`)));
@@ -1839,14 +1861,20 @@ async function toggleSessionStatus() {
 /* ======================================================================
  * PANEL ADMIN
  * ==================================================================== */
+/** Menu panel: Upload Data · Audit Log · Pengaturan (sub-menu di dalamnya). */
 const ADMIN_TABS = [
-  { id: 'GUDANG', label: 'List Gudang', perm: 'settings' },
-  { id: 'ITEMS', label: 'Import Item (.xlsx)', perm: 'settings' },
-  { id: 'KONVERSI', label: 'Konversi', perm: 'settings' },
-  { id: 'USERS', label: 'Staf & PIN', perm: 'settings', role: ROLE.ADMIN },
-  { id: 'ROLES', label: 'Role Akses', perm: 'settings', role: ROLE.ADMIN },
+  { id: 'UPLOAD', label: 'Upload Data', perm: 'uploadData' },
   { id: 'AUDIT', label: 'Audit Log', perm: 'audit' },
   { id: 'SETTINGS', label: 'Pengaturan', perm: 'settings' },
+];
+
+/** Sub-menu Pengaturan: gudang, staf & PIN, hak akses, konversi, aplikasi. */
+const SETTINGS_TABS = [
+  { id: 'GUDANG', label: 'List Gudang', perm: 'settings' },
+  { id: 'USERS', label: 'Staf & PIN', perm: 'settings', role: ROLE.ADMIN },
+  { id: 'ROLES', label: 'Role Akses', perm: 'settings', role: ROLE.ADMIN },
+  { id: 'KONVERSI', label: 'Konversi', perm: 'settings' },
+  { id: 'APP', label: 'Aplikasi', perm: 'settings' },
 ];
 
 function availableAdminTabs() {
@@ -1882,11 +1910,7 @@ function renderAdminContent() {
     setChildren(box, [h('p', { class: 'text-xs text-slate-500' }, 'Anda tidak memiliki akses ke tab ini.')]);
     return;
   }
-  if (tab === 'GUDANG') return renderAdminWarehouses(box);
-  if (tab === 'ITEMS') return renderAdminImport(box);
-  if (tab === 'KONVERSI') return renderAdminConversions(box);
-  if (tab === 'USERS') return renderAdminUsers(box);
-  if (tab === 'ROLES') return renderAdminRoles(box);
+  if (tab === 'UPLOAD') return renderAdminUpload(box);
   if (tab === 'AUDIT') return renderAdminAudit(box);
   if (tab === 'SETTINGS') return renderAdminSettings(box);
   setChildren(box, []);
@@ -1955,65 +1979,6 @@ function renderAdminWarehouses(box) {
   setChildren(box, [
     ...cards,
     adminCard([h('p', { class: 'text-xs font-bold text-slate-700' }, 'Tambah Gudang Baru'), h('div', { class: 'flex gap-2' }, [newCode, newName]), addBtn]),
-  ]);
-}
-
-function renderAdminImport(box) {
-  const session = currentSession();
-  if (!session) { setChildren(box, [h('p', { class: 'text-xs text-slate-500' }, 'Belum ada sesi.')]); return; }
-  const fileInput = h('input', {
-    type: 'file', accept: '.xlsx,.xls,.csv',
-    class: 'block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700',
-    'aria-label': 'Pilih file spreadsheet',
-  });
-  const resultBox = h('div', { class: 'text-[11px] text-slate-600 space-y-1' });
-  resultBox.appendChild(h('p', { class: 'text-[11px] text-slate-500' },
-    'Format kolom: SKU, Nama_Barang, Qty (stok sistem), Satuan, Area, Sub Gudang, Konversi (mis. "Dus=12; Box=24"). Import menambah/memperbarui item berstatus Belum SO; item yang sudah dihitung tidak ditimpa.'));
-
-  const uploadBtn = h('button', {
-    type: 'button',
-    class: 'bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-lg',
-    onclick: async () => {
-      clear(resultBox);
-      const file = fileInput.files && fileInput.files[0];
-      if (!file) { resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, 'Pilih file terlebih dahulu.')); return; }
-      try {
-        const rows = await parseSpreadsheetFile(file);
-        const { items, errors } = mapRowsToItems(rows);
-        if (errors.length) {
-          resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, `${errors.length} baris bermasalah:`));
-          errors.slice(0, 5).forEach((e) => resultBox.appendChild(h('p', { class: 'text-rose-600' }, `• ${e}`)));
-        }
-        if (items.length === 0) { resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, 'Tidak ada baris valid untuk diimpor.')); return; }
-        // Resolusi area/sub berdasarkan kode/nama pada gudang ini
-        const wh = warehouse();
-        const payload = items.map((it) => {
-          const area = wh?.areas.find((a) => a.code.toLowerCase() === (it.areaCode || '').toLowerCase());
-          const sub = wh?.subWarehouses.find((s) => s.name.toLowerCase() === (it.subWarehouseName || '').toLowerCase());
-          return {
-            sku: it.sku, name: it.name, barcode: it.barcode, sysQty: it.sysQty, baseUnit: it.baseUnit,
-            areaId: area?.id || null, subWarehouseId: sub?.id || null, units: it.units,
-          };
-        });
-        const res = await ctx.backend.importItems(ctx.token, session.code, payload);
-        await refreshLocalFromServer();
-        resultBox.appendChild(h('p', { class: 'text-emerald-700 font-bold' },
-          `Import selesai: ${res.inserted} ditambah, ${res.updated} diperbarui, ${res.skipped} dilewati (total ${res.total}).`));
-        renderAll();
-      } catch (err) {
-        resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, String(err?.message || 'Import gagal.')));
-      }
-    },
-  }, 'Import ke Sesi Aktif');
-
-  setChildren(box, [
-    adminCard([
-      h('p', { class: 'text-xs font-extrabold text-slate-800' }, `Import Item ke Sesi ${session.code}`),
-      h('p', { class: 'text-[11px] text-slate-500' }, `Total item di sesi ini: ${session.items.length}`),
-      fileInput,
-      resultBox,
-      uploadBtn,
-    ]),
   ]);
 }
 
@@ -2098,6 +2063,173 @@ function renderAdminConversions(box) {
   loadRows();
 }
 
+/* ======================================================================
+ * UPLOAD DATA (master stok harian, sebaran area, konversi)
+ * ==================================================================== */
+const UPLOAD_HELP = {
+  [UPLOAD_KINDS.STOCK]:
+    'Acuan data sistem: Kode Barang, Nama Barang, Kategori, Satuan, Qty (stok sistem), Harga Jual. '
+    + 'Unggahan berikutnya dengan kode barang sama akan memperbarui baris lama.',
+  [UPLOAD_KINDS.LOCATIONS]:
+    'Sebaran per sub gudang & lokasi: Kode Barang, Nama Barang, Area (opsional Sub Gudang). '
+    + 'Satu barang boleh muncul di beberapa area — setiap baris menjadi satu item terpisah saat sesi diisi. '
+    + 'Kolom Qty opsional bila stok per area diketahui.',
+  [UPLOAD_KINDS.CONVERSIONS]:
+    'Master konversi: Kode Barang, Satuan, TBA (jumlah satuan dasar per 1 satuan tersebut). '
+    + 'Contoh: Box dengan TBA 12 artinya 1 Box = 12 satuan dasar.',
+};
+
+function renderAdminUpload(box) {
+  const kind = ctx.ui.uploadKind || UPLOAD_KINDS.STOCK;
+  const whCode = activeWarehouseCode();
+  const session = currentSession();
+
+  /* --- ringkasan master + isi sesi dari master --- */
+  const summaryBox = h('div', { class: 'text-[11px] text-slate-600 space-y-0.5' }, 'Memuat ringkasan master…');
+  const genBtn = h('button', {
+    type: 'button',
+    class: 'w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold px-3 py-2 rounded-lg',
+    onclick: async () => {
+      const sess = currentSession();
+      if (!sess) { showToast('Belum ada sesi untuk gudang ini.', { tone: 'error' }); return; }
+      genBtn.disabled = true;
+      try {
+        const res = await ctx.backend.generateItemsFromMaster(ctx.token, sess.code);
+        showToast(`Sesi ${sess.code}: ${res.inserted} item ditambah, ${res.updated} diperbarui, ${res.skipped} dilewati.`, { tone: 'success' });
+        await refreshLocalFromServer();
+        renderAll();
+        renderAdminContent();
+      } catch (err) {
+        showToast(String(err?.message || 'Gagal mengisi sesi dari master'), { tone: 'error' });
+      } finally {
+        genBtn.disabled = false;
+      }
+    },
+  }, `Isi Item Sesi ${session ? session.code : '—'} dari Master`);
+
+  loadMasterSummary(whCode).then((sum) => {
+    setChildren(summaryBox, [
+      h('p', { class: 'font-bold text-slate-700' }, `Gudang: ${whCode}`),
+      h('p', {}, `Stok harian: ${sum?.stock?.count ?? 0} baris${sum?.stock?.updatedAt ? ` • update ${formatDateTime(sum.stock.updatedAt)}` : ''}`),
+      h('p', {}, `Sebaran area: ${sum?.locations?.count ?? 0} baris`),
+      h('p', {}, `Master konversi: ${sum?.conversions?.count ?? 0} satuan`),
+    ]);
+  }).catch((err) => {
+    setChildren(summaryBox, [h('p', { class: 'text-rose-600' }, String(err?.message || 'Gagal memuat ringkasan master'))]);
+  });
+
+  /* --- pilih jenis unggahan --- */
+  const kindTabs = h('div', { class: 'flex gap-1 overflow-x-auto no-scrollbar' },
+    Object.values(UPLOAD_KINDS).map((k) => h('button', {
+      type: 'button',
+      class: `px-2.5 py-1.5 rounded-lg whitespace-nowrap text-[11px] font-bold ${k === kind ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'}`,
+      onclick: () => { ctx.ui.uploadKind = k; renderAdminContent(); },
+    }, UPLOAD_LABELS[k])));
+
+  const fileInput = h('input', {
+    type: 'file', accept: '.xlsx,.xls,.csv',
+    class: 'block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700',
+    'aria-label': `Pilih file ${UPLOAD_LABELS[kind]}`,
+  });
+  const resultBox = h('div', { class: 'text-[11px] text-slate-600 space-y-1' });
+
+  const templateBtn = h('button', {
+    type: 'button',
+    class: 'text-[11px] font-bold text-blue-600 underline',
+    onclick: () => {
+      try {
+        downloadBlob(safeFileName(`template-${kind}.csv`), templateCsv(kind), 'text/csv;charset=utf-8');
+      } catch (err) { showToast(String(err?.message || 'Gagal mengunduh template'), { tone: 'error' }); }
+    },
+  }, 'Unduh template CSV');
+
+  const uploadBtn = h('button', {
+    type: 'button',
+    class: 'bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-lg',
+    onclick: async () => {
+      clear(resultBox);
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) { resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, 'Pilih file terlebih dahulu.')); return; }
+      uploadBtn.disabled = true;
+      try {
+        const raw = await parseSpreadsheetFile(file);
+        const { rows, errors, skipped } = mapUploadRows(kind, raw);
+        if (errors.length) {
+          resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, `${errors.length} baris bermasalah:`));
+          errors.slice(0, 5).forEach((e) => resultBox.appendChild(h('p', { class: 'text-rose-600' }, `• ${e}`)));
+        }
+        if (rows.length === 0) {
+          resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, 'Tidak ada baris valid untuk diunggah.'));
+          return;
+        }
+        const res = await ctx.backend.masterUpload(ctx.token, kind, rows, { warehouse: whCode });
+        resultBox.appendChild(h('p', { class: 'text-emerald-700 font-bold' },
+          `${UPLOAD_LABELS[kind]}: ${res.inserted} baris baru, ${res.updated} diperbarui, ${res.skipped + skipped} dilewati.`));
+        renderAdminContent();
+      } catch (err) {
+        resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, String(err?.message || 'Unggahan gagal.')));
+      } finally {
+        uploadBtn.disabled = false;
+      }
+    },
+  }, `Unggah ${UPLOAD_LABELS[kind]}`);
+
+  setChildren(box, [
+    adminCard([
+      h('p', { class: 'text-xs font-extrabold text-slate-800' }, 'Ringkasan Master Data'),
+      summaryBox,
+      session
+        ? genBtn
+        : h('p', { class: 'text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2' }, 'Belum ada sesi stock opname di gudang ini. Buat sesi lewat tombol "+ Sesi" di header.'),
+    ]),
+    kindTabs,
+    adminCard([
+      h('p', { class: 'text-xs font-extrabold text-slate-800' }, `Unggah ${UPLOAD_LABELS[kind]}`),
+      h('p', { class: 'text-[11px] text-slate-500' }, `Kolom: ${UPLOAD_COLUMNS[kind].join(' · ')}`),
+      h('p', { class: 'text-[11px] text-slate-500' }, UPLOAD_HELP[kind]),
+      fileInput,
+      h('div', { class: 'max-h-32 overflow-y-auto border border-slate-200 rounded-lg p-2 bg-slate-50/60' }, [resultBox]),
+      h('div', { class: 'flex items-center justify-between gap-2 flex-wrap' }, [templateBtn, uploadBtn]),
+    ]),
+  ]);
+  refreshIcons(box);
+}
+
+async function loadMasterSummary(whCode) {
+  return ctx.backend.masterSummary(ctx.token, { warehouse: whCode });
+}
+
+/** Pindah gudang aktif (khusus Admin dengan izin allWarehouses). */
+async function switchWarehouse(code) {
+  if (!code || code === activeWarehouseCode()) return;
+  if (!perms().allWarehouses) return;
+  ctx.ui.whCode = code;
+  ctx.ui.sessionCode = '';
+  ctx.ui.areas = [];
+  ctx.ui.subWarehouse = 'ALL';
+  try {
+    const payload = await ctx.backend.getState(ctx.token, { warehouse: code });
+    if (payload) applyStatePayload(payload);
+    await ensureSessionExists();
+    renderAll();
+    showToast(`Gudang aktif: ${code}`, { tone: 'success' });
+  } catch (err) {
+    showToast(String(err?.message || 'Gagal memuat gudang'), { tone: 'error' });
+    ctx.ui.whCode = ctx.user?.warehouseCode || null;
+    renderAll();
+  }
+}
+
+function renderWarehouseSwitch(p, whCode) {
+  const row = qs('#whSwitchRow');
+  const sel = qs('#whSelect');
+  if (!row || !sel) return;
+  if (!p.allWarehouses) { row.classList.add('hidden'); return; }
+  row.classList.remove('hidden');
+  setChildren(sel, ctx.state.warehouses.map((w) => h('option', { value: w.code, selected: w.code === whCode }, `${w.code} — ${w.name}`)));
+  sel.value = whCode;
+}
+
 function renderAdminUsers(box) {
   const p = perms();
   const users = ctx.state.users;
@@ -2173,7 +2305,8 @@ function renderAdminUsers(box) {
 
 function renderAdminRoles(box) {
   const roles = Object.values(ROLE);
-  const keys = ['dashboard', 'formSo', 'barcode', 'variant', 'audit', 'settings', 'canVerify', 'canSeeSystemQty', 'canExportSystemQty', 'canManageSessions'];
+  const keys = ['dashboard', 'formSo', 'barcode', 'variant', 'audit', 'settings', 'uploadData',
+    'canVerify', 'canSeeSystemQty', 'canExportSystemQty', 'canManageSessions'];
   const draft = {};
   for (const r of roles) draft[r] = { ...(ROLE_PERMISSIONS[r]), ...(ctx.state.rolePermissions?.[r] || {}) };
 
@@ -2279,7 +2412,32 @@ function renderStorageCard() {
   return card;
 }
 
+function availableSettingsTabs() {
+  const p = perms();
+  return SETTINGS_TABS.filter((t) => p[t.perm] && (!t.role || ctx.user?.role === t.role));
+}
+
 function renderAdminSettings(box) {
+  const tabs = availableSettingsTabs();
+  if (tabs.length === 0) { setChildren(box, [h('p', { class: 'text-xs text-slate-500' }, 'Tidak ada sub-menu pengaturan.')]); return; }
+  if (!tabs.some((t) => t.id === ctx.ui.settingsTab)) ctx.ui.settingsTab = tabs[0].id;
+  const tabBar = h('div', { id: 'settingsTabs', class: 'flex items-center gap-1 overflow-x-auto no-scrollbar pb-1' },
+    tabs.map((t) => h('button', {
+      type: 'button',
+      class: `px-2.5 py-1.5 rounded-lg whitespace-nowrap ${t.id === ctx.ui.settingsTab ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'}`,
+      onclick: () => { ctx.ui.settingsTab = t.id; renderAdminContent(); },
+    }, t.label)));
+  const body = h('div', { class: 'space-y-3' });
+  setChildren(box, [tabBar, body]);
+  const active = ctx.ui.settingsTab;
+  if (active === 'GUDANG') return renderAdminWarehouses(body);
+  if (active === 'USERS') return renderAdminUsers(body);
+  if (active === 'ROLES') return renderAdminRoles(body);
+  if (active === 'KONVERSI') return renderAdminConversions(body);
+  return renderAdminAppSettings(body);
+}
+
+function renderAdminAppSettings(box) {
   const driveInput = h('input', {
     type: 'url', value: ctx.state.driveUrl || '', placeholder: 'https://drive.google.com/...',
     class: 'w-full border border-slate-300 rounded-xl px-3 py-2 text-xs',
@@ -2377,6 +2535,7 @@ function wireStaticHandlers() {
   qs('#btnChangePin').addEventListener('click', openChangePin);
   qs('#btnConfirmChangePin').addEventListener('click', confirmChangePin);
   qs('#btnOpenAdmin').addEventListener('click', () => openAdminPanel());
+  qs('#whSelect')?.addEventListener('change', (ev) => { switchWarehouse(ev.target.value).catch(() => {}); });
   qs('#btnOpenArea').addEventListener('click', openAreaSetup);
   qs('#btnChangeArea').addEventListener('click', openAreaSetup);
   qs('#btnToggleAllAreas').addEventListener('click', toggleAllAreas);

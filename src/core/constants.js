@@ -53,18 +53,22 @@ export const ROLE_LABEL = Object.freeze({
 export const ROLE_PERMISSIONS = Object.freeze({
   ADMIN: Object.freeze({
     dashboard: true, formSo: true, barcode: true, variant: true, audit: true, settings: true,
+    uploadData: true, allWarehouses: true,
     canVerify: true, canSeeSystemQty: true, canExportSystemQty: true, canManageSessions: true,
   }),
   SUPERVISOR: Object.freeze({
     dashboard: true, formSo: true, barcode: true, variant: true, audit: true, settings: true,
+    uploadData: true, allWarehouses: false,
     canVerify: true, canSeeSystemQty: true, canExportSystemQty: true, canManageSessions: true,
   }),
   CHECKER: Object.freeze({
     dashboard: true, formSo: true, barcode: true, variant: true, audit: true, settings: false,
+    uploadData: false, allWarehouses: false,
     canVerify: true, canSeeSystemQty: true, canExportSystemQty: true, canManageSessions: false,
   }),
   COUNTER: Object.freeze({
     dashboard: true, formSo: true, barcode: true, variant: false, audit: true, settings: false,
+    uploadData: false, allWarehouses: false,
     canVerify: false, canSeeSystemQty: false, canExportSystemQty: false, canManageSessions: false,
   }),
 });
@@ -73,9 +77,11 @@ export const PERMISSION_LABELS = Object.freeze({
   dashboard: 'Dashboard',
   formSo: 'Form SO',
   barcode: 'Barcode',
-  variant: 'Varian/Recheck',
+  variant: 'Recheck',
   audit: 'Audit Log',
   settings: 'Pengaturan',
+  uploadData: 'Upload Data',
+  allWarehouses: 'Akses Semua Gudang',
   canVerify: 'Verifikasi',
   canSeeSystemQty: 'Lihat Stok Sistem',
   canExportSystemQty: 'Export Stok Sistem',

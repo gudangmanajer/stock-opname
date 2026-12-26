@@ -56,6 +56,14 @@
                         </div>
                     </div>
 
+                    <!-- Baris Gudang Aktif (khusus Admin: akses semua gudang) -->
+                    <div id="whSwitchRow" class="hidden items-center gap-1.5 mb-2">
+                        <div class="flex-1 min-w-0 bg-white/15 border border-white/20 rounded-lg px-2 py-1 flex items-center gap-1.5">
+                            <i data-lucide="warehouse" class="w-3.5 h-3.5 text-blue-100 shrink-0"></i>
+                            <select id="whSelect" aria-label="Pilih gudang aktif" class="w-full min-w-0 bg-transparent text-[11px] font-semibold text-white focus:outline-none"></select>
+                        </div>
+                    </div>
+
                     <!-- Baris Sesi & Pilih Area -->
                     <div class="flex items-center gap-1.5 mb-2">
                         <div class="flex-1 min-w-0 bg-blue-800/60 border border-white/15 rounded-lg px-2 py-1 flex items-center gap-1.5">
@@ -393,7 +401,7 @@
                     <div class="flex items-center justify-between px-4 py-3 border-b border-slate-200 bg-slate-50">
                         <div>
                             <h3 id="adminTitle" class="text-sm font-extrabold text-slate-800">Pengaturan &amp; Panel Admin</h3>
-                            <p class="text-[11px] text-slate-500">Gudang, Item, Konversi, Staf, Role Akses &amp; Audit Log</p>
+                            <p class="text-[11px] text-slate-500">Upload data master · Audit log · Pengaturan (gudang, staf &amp; PIN, hak akses)</p>
                         </div>
                         <button type="button" data-close-modal="adminModal" class="text-slate-400 hover:text-slate-700 p-1" aria-label="Tutup">
                             <i data-lucide="x" class="w-5 h-5"></i>

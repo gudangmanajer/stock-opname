@@ -113,11 +113,34 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
     return { ...log, oldQty: null, newQty: null, unit: '', statusBefore: null, statusAfter: null };
   }
 
-  function maskedState(user) {
+  /** Gudang efektif: Admin boleh memilih gudang lain, role lain tetap gudangnya sendiri. */
+  function scopedWarehouse(user, warehouseCode) {
+    const wanted = String(warehouseCode || '').trim().toUpperCase();
+    if (!wanted || wanted === user.warehouseCode) return user.warehouseCode;
+    if (user.role !== ROLE.ADMIN) {
+      throw new AppError('Akses ditolak: hanya Admin yang dapat memilih gudang lain.');
+    }
+    if (!warehouseByCode(wanted)) throw new AppError(`Gudang ${wanted} tidak ditemukan.`);
+    return wanted;
+  }
+
+  /** Master data per gudang: { [wh]: { stock:{sku:row}, locations:{key:row}, conversions:{key:row} } } */
+  function masterFor(wh) {
+    if (!state.master || typeof state.master !== 'object') state.master = {};
+    if (!state.master[wh]) state.master[wh] = { stock: {}, locations: {}, conversions: {} };
+    const m = state.master[wh];
+    if (!m.stock) m.stock = {};
+    if (!m.locations) m.locations = {};
+    if (!m.conversions) m.conversions = {};
+    return m;
+  }
+
+  function maskedState(user, warehouseCode) {
+    const wh = warehouseCode || user.warehouseCode;
     const canSee = !!permsFor(state, user.role).canSeeSystemQty;
     const sessions = {};
     for (const s of Object.values(state.sessions)) {
-      if (s.warehouseCode !== user.warehouseCode) continue;
+      if (s.warehouseCode !== wh) continue;
       sessions[s.code] = {
         ...s,
         items: s.items.map((i) => publicItem(i, { session: s, canSee })),
@@ -131,6 +154,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
     }));
     return {
       user: { id: user.id, name: user.name, role: user.role, warehouseCode: user.warehouseCode, mustChangePin: user.mustChangePin, active: user.active, pinHash: user.pinHash },
+      activeWarehouse: wh,
       warehouses: state.warehouses,
       users,
       rolePermissions: state.rolePermissions,
@@ -147,14 +171,15 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
     return null;
   }
 
-  function ensureTodaySession(user) {
+  function ensureTodaySession(user, warehouseCode) {
+    const wh = warehouseCode || user.warehouseCode;
     const d = new Date();
     const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const code = `${user.warehouseCode}-${day}`;
-    const existing = Object.values(state.sessions).find((s) => s.warehouseCode === user.warehouseCode);
+    const code = `${wh}-${day}`;
+    const existing = Object.values(state.sessions).find((s) => s.warehouseCode === wh);
     if (existing) return existing;
     const sess = {
-      id: code, code, warehouseCode: user.warehouseCode, status: SESSION_STATUS.OPEN,
+      id: code, code, warehouseCode: wh, status: SESSION_STATUS.OPEN,
       createdAt: new Date().toISOString(), closedAt: null, closedBy: null, note: '',
       items: [], auditLogs: [],
     };
@@ -240,12 +265,162 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       return true;
     },
 
-    async getState(token) {
+    async getState(token, opts) {
       const user = auth(token);
-      ensureTodaySession(user);
+      const wh = scopedWarehouse(user, opts?.warehouse);
+      ensureTodaySession(user, wh);
       session.expiresAt = Date.now() + TOKEN_TTL_MS;
       persistSession();
-      return maskedState(user);
+      return maskedState(user, wh);
+    },
+
+    /* ---------------- Master data (Upload Data) ---------------- */
+
+    async masterSummary(token, opts) {
+      const user = auth(token);
+      requirePerm(user, 'settings');
+      const wh = scopedWarehouse(user, opts?.warehouse);
+      const m = masterFor(wh);
+      const stockRows = Object.values(m.stock);
+      const last = stockRows.reduce((acc, r) => (r.updatedAt > acc ? r.updatedAt : acc), '');
+      return {
+        warehouse: wh,
+        stock: { count: stockRows.length, updatedAt: last || null },
+        locations: { count: Object.keys(m.locations).length },
+        conversions: { count: Object.keys(m.conversions).length },
+      };
+    },
+
+    async masterUpload(token, kind, rows, opts) {
+      const user = auth(token);
+      requirePerm(user, 'settings');
+      const wh = scopedWarehouse(user, opts?.warehouse);
+      const m = masterFor(wh);
+      const list = Array.isArray(rows) ? rows : [];
+      let inserted = 0; let updated = 0; let skipped = 0;
+      const now = new Date().toISOString();
+
+      if (kind === 'stock') {
+        for (const row of list) {
+          const sku = String(row.sku || '').trim();
+          const name = String(row.name || '').trim();
+          if (!sku || !name) { skipped += 1; continue; }
+          if (m.stock[sku]) updated += 1; else inserted += 1;
+          m.stock[sku] = {
+            sku, name,
+            category: String(row.category || '').trim(),
+            baseUnit: String(row.baseUnit || 'Pcs').trim() || 'Pcs',
+            qty: Math.max(0, Number(row.qty) || 0),
+            price: Math.max(0, Number(row.price) || 0),
+            updatedAt: now,
+          };
+        }
+      } else if (kind === 'locations') {
+        const whObj = warehouseByCode(wh);
+        for (const row of list) {
+          const sku = String(row.sku || '').trim();
+          const areaCode = String(row.areaCode || '').trim();
+          const subName = String(row.subWarehouseName || '').trim();
+          if (!sku || (!areaCode && !subName)) { skipped += 1; continue; }
+          // Sub gudang & area dibuat otomatis bila belum ada.
+          let sub = whObj.subWarehouses.find((x) => x.name.toLowerCase() === subName.toLowerCase());
+          if (subName && !sub) {
+            sub = { id: uuid(), name: subName };
+            whObj.subWarehouses.push(sub);
+          }
+          let area = areaCode ? whObj.areas.find((a) => a.code.toLowerCase() === areaCode.toLowerCase()) : null;
+          if (areaCode && !area) {
+            area = { id: uuid(), code: areaCode, subWarehouseId: sub ? sub.id : null };
+            whObj.areas.push(area);
+          }
+          if (area && sub && !area.subWarehouseId) area.subWarehouseId = sub.id;
+          const key = `${sku}|${areaCode.toLowerCase()}|${subName.toLowerCase()}`;
+          if (m.locations[key]) updated += 1; else inserted += 1;
+          m.locations[key] = {
+            sku, areaCode, subWarehouseName: subName,
+            areaId: area ? area.id : null,
+            subWarehouseId: sub ? sub.id : null,
+            qty: row.qty === undefined || row.qty === null || row.qty === '' ? null : Math.max(0, Number(row.qty) || 0),
+            updatedAt: now,
+          };
+        }
+        persist();
+      } else if (kind === 'conversions') {
+        for (const row of list) {
+          const sku = String(row.sku || '').trim();
+          const unit = String(row.unit || '').trim();
+          const factor = Number(row.factorToBase);
+          if (!sku || !unit || !Number.isFinite(factor) || factor <= 0) { skipped += 1; continue; }
+          const key = `${sku}|${unit.toLowerCase()}`;
+          if (m.conversions[key]) updated += 1; else inserted += 1;
+          m.conversions[key] = { sku, unit, factorToBase: factor, updatedAt: now };
+        }
+      } else {
+        throw new AppError(`Jenis unggahan tidak dikenal: ${kind}`);
+      }
+
+      persist();
+      return { ok: true, kind, warehouse: wh, total: list.length, inserted, updated, skipped };
+    },
+
+    async generateItemsFromMaster(token, sessionCode) {
+      const user = auth(token);
+      requirePerm(user, 'settings');
+      const sess = state.sessions[sessionCode] || Object.values(state.sessions).find((s) => s.code === sessionCode);
+      if (!sess) throw new AppError('Sesi tidak ditemukan.');
+      if (sess.warehouseCode !== user.warehouseCode && user.role !== ROLE.ADMIN) {
+        throw new AppError('Akses ditolak: sesi milik gudang lain.');
+      }
+      if (sess.status !== SESSION_STATUS.OPEN) throw new AppError(`Sesi sudah ${String(sess.status).toLowerCase()} dan tidak bisa diubah.`);
+      const m = masterFor(sess.warehouseCode);
+      const stocks = Object.values(m.stock);
+      if (stocks.length === 0) throw new AppError('Master stok harian masih kosong. Unggah dulu di menu Upload Data.');
+      const locations = Object.values(m.locations);
+      const conversions = Object.values(m.conversions);
+      let inserted = 0; let updated = 0; let skipped = 0;
+      let total = 0;
+      for (const st of stocks) {
+        const locs = locations.filter((l) => l.sku === st.sku);
+        const targets = locs.length ? locs : [{ areaId: null, subWarehouseId: null, areaCode: '', subWarehouseName: '', qty: null }];
+        targets.forEach((loc, idx) => {
+          total += 1;
+          const sysQty = loc.qty !== null && loc.qty !== undefined
+            ? loc.qty
+            : (idx === 0 ? st.qty : 0);
+          const existing = sess.items.find((i) => i.sku === st.sku
+            && (i.areaId || null) === (loc.areaId || null)
+            && (i.subWarehouseId || null) === (loc.subWarehouseId || null));
+          let target = existing;
+          if (existing) {
+            if (existing.status !== STATUS.PENDING) { skipped += 1; return; }
+            existing.name = st.name;
+            existing.baseUnit = st.baseUnit;
+            existing.sysQty = sysQty;
+            existing.category = st.category || existing.category || '';
+            existing.price = st.price || 0;
+            updated += 1;
+          } else {
+            target = {
+              id: uuid(), sku: st.sku, barcode: st.sku, name: st.name,
+              category: st.category || '', price: st.price || 0,
+              sessionId: sess.id, warehouseCode: sess.warehouseCode,
+              subWarehouseId: loc.subWarehouseId || null, subWarehouse: loc.subWarehouseName || '',
+              areaId: loc.areaId || null, area: loc.areaCode || '',
+              baseUnit: st.baseUnit, units: [],
+              sysQty, physQty: null, inputQty: null, inputUnit: '',
+              status: STATUS.PENDING, note: '', isFoundItem: false,
+              countedAt: null, verifiedAt: null, verifiedBy: null, verifiedNote: '', version: 1,
+            };
+            sess.items.push(target);
+            inserted += 1;
+          }
+          target.units = conversions
+            .filter((c) => c.sku === st.sku && c.unit.toLowerCase() !== st.baseUnit.toLowerCase())
+            .map((c) => ({ unit: c.unit, factorToBase: c.factorToBase }));
+        });
+      }
+      persist();
+      return { ok: true, total, inserted, updated, skipped, sessionCode: sess.code };
     },
 
     async changePin(token, oldPin, newPin) {
@@ -540,9 +715,11 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       const wh = warehouseByCode(sess.warehouseCode);
       let inserted = 0; let updated = 0; let skipped = 0;
       for (const row of rows) {
-        const existing = sess.items.find((i) => i.sku === row.sku);
         const area = wh?.areas.find((a) => a.code.toLowerCase() === String(row.areaCode || '').toLowerCase());
         const sub = wh?.subWarehouses.find((s) => s.name.toLowerCase() === String(row.subWarehouseName || '').toLowerCase());
+        const existing = sess.items.find((i) => i.sku === row.sku
+          && (i.areaId || null) === (area?.id || null)
+          && (i.subWarehouseId || null) === (sub?.id || null));
         if (existing) {
           if (existing.status !== STATUS.PENDING) { skipped += 1; continue; }
           existing.barcode = row.barcode || existing.barcode;

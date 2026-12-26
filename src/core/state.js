@@ -220,6 +220,8 @@ export function normalizeState(raw, { empty = emptyState } = {}) {
     warehouses,
     users,
     rolePermissions,
+    /** Master data hasil menu Upload Data: { [gudang]: { stock, locations, conversions } } */
+    master: raw.master && typeof raw.master === 'object' && !Array.isArray(raw.master) ? raw.master : {},
     masterStock: Array.isArray(raw.masterStock) ? raw.masterStock : [],
     conversions: Array.isArray(raw.conversions) ? raw.conversions : [],
     driveUrl: str(raw.driveUrl),
