@@ -133,22 +133,38 @@ function createSupabaseBackendLazy(conn) {
 }
 
 async function boot() {
-  setupModalAccessibility();
-  wireStaticHandlers();
-  wireServiceWorkerPrompt();
-  // Muat penyimpanan berlapis (IndexedDB → memori, migrasi dari localStorage) sebelum backend dibuat.
-  try { await hydrateStore(); } catch (err) { console.warn('[boot] hydrate storage gagal', err); }
-  ctx.connection = readConnection();
-  const demoMode = isDemoRequested();
-  ctx.backend = createBackend(ctx.connection, demoMode);
-  // Storage info ditampilkan di panel Pengaturan (tanpa memblokir boot).
-  storageInfo().then((info) => { ctx.storageInfo = info; }).catch(() => {});
+  const watchdog = setTimeout(() => {
+    if (isBootScreenVisible()) failBoot(new Error('Aplikasi tidak selesai memuat dalam 15 detik. Periksa koneksi internet lalu muat ulang.'));
+  }, 15000);
   try {
+    setupModalAccessibility();
+    wireStaticHandlers();
+    wireServiceWorkerPrompt();
+    // Muat penyimpanan berlapis (IndexedDB → memori, migrasi dari localStorage) sebelum backend dibuat.
+    try { await hydrateStore(); } catch (err) { console.warn('[boot] hydrate storage gagal', err); }
+    ctx.connection = readConnection();
+    const demoMode = isDemoRequested();
+    ctx.backend = createBackend(ctx.connection, demoMode);
+    // Storage info ditampilkan di panel Pengaturan (tanpa memblokir boot).
+    storageInfo().then((info) => { ctx.storageInfo = info; }).catch(() => {});
     await setupWithBackend();
   } catch (err) {
     console.error('[boot]', err);
     failBoot(err);
+  } finally {
+    clearTimeout(watchdog);
   }
+}
+
+function isBootScreenVisible() {
+  const el = qs('#bootScreen');
+  return !!el && el.style.display !== 'none';
+}
+
+/** Sembunyikan overlay boot; dipakai layar auth maupun aplikasi utama. */
+function hideBootScreen() {
+  const el = qs('#bootScreen');
+  if (el) el.style.display = 'none';
 }
 
 async function setupWithBackend() {
@@ -225,6 +241,7 @@ function failBoot(err) {
 function showAuth(mode) {
   ctx.authMode = mode;
   ctx.authBusy = false;
+  hideBootScreen();
   qs('#mainApp').style.display = 'none';
   qs('#mainApp').classList.add('hidden');
   const el = qs('#authScreen');
@@ -677,7 +694,7 @@ function showMainApp() {
   main.style.display = '';
   main.classList.remove('hidden');
   main.classList.add('flex');
-  qs('#bootScreen').style.display = 'none';
+  hideBootScreen();
   renderAll();
 }
 
@@ -2419,6 +2436,7 @@ function wireStaticHandlers() {
   });
   window.addEventListener('unhandledrejection', (ev) => {
     console.error('[unhandled rejection]', ev.reason);
+    if (isBootScreenVisible()) failBoot(ev.reason);
   });
 }
 

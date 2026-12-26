@@ -315,3 +315,14 @@ test('10) Reload memulihkan sesi login (auto-login) dan data tetap ada', async (
   assert.equal(qs(app2.document, '#mainApp').classList.contains('hidden'), false, 'langsung masuk tanpa login ulang');
   assert.match(qs(app2.document, '#headerUserInfo').textContent, /Admin Demo/);
 });
+
+test('0) overlay boot tersembunyi saat layar Setup Admin tampil (bukan "Memuat aplikasi…" selamanya)', async () => {
+  const app = await bootApp();
+  const { document } = app;
+  assert.ok(!qs(document, '#authScreen').classList.contains('hidden'), 'layar setup admin harus tampil');
+  assert.equal(
+    qs(document, '#bootScreen').style.display,
+    'none',
+    'overlay boot harus disembunyikan agar layar auth terlihat',
+  );
+});

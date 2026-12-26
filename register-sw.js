@@ -21,7 +21,17 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
       });
     }).catch((err) => console.warn('[sw]', err));
   });
+  // SW baru mengambil alih: muat ulang SEKALI agar aset lama (cache build sebelumnya)
+  // tidak tertinggal — mis. app.js lama yang gagal di-parse. Tidak dilakukan pada
+  // instalasi pertama (halaman belum punya controller) agar tidak ada reload sia-sia.
+  const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     window.dispatchEvent(new CustomEvent('so:sw-controller-change'));
+    if (!hadController) return;
+    try {
+      if (sessionStorage.getItem('so_sw_reloaded') === '1') return;
+      sessionStorage.setItem('so_sw_reloaded', '1');
+    } catch { /* storage diblokir: tetap reload sekali per muat halaman */ }
+    window.location.reload();
   });
 }
