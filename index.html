@@ -191,10 +191,10 @@
                 <!-- BOTTOM NAV BAR -->
                 <nav class="app-nav bg-white border-t border-slate-200 px-1.5 py-2 grid grid-cols-5 gap-0.5 z-10" aria-label="Navigasi bawah">
                     <button id="nav-ALL" type="button" class="flex flex-col items-center justify-center gap-0.5 text-blue-600 text-[10px] font-semibold py-1 rounded-lg">
-                        <i data-lucide="package" class="w-4 h-4"></i><span>Semua</span>
+                        <i data-lucide="package" class="w-4 h-4"></i><span>Sudah SO</span>
                     </button>
                     <button id="nav-PENDING" type="button" class="flex flex-col items-center justify-center gap-0.5 text-slate-400 text-[10px] font-medium py-1 rounded-lg">
-                        <i data-lucide="clock" class="w-4 h-4"></i><span>Belum</span>
+                        <i data-lucide="clock" class="w-4 h-4"></i><span>Belum SO</span>
                     </button>
                     <button id="nav-BARCODE" type="button" class="flex flex-col items-center justify-center gap-0.5 text-amber-600 text-[10px] font-semibold py-1 rounded-lg">
                         <i data-lucide="scan-barcode" class="w-4 h-4"></i><span>Barcode</span>
@@ -280,6 +280,7 @@
                         <div>
                             <label class="text-[11px] font-bold text-slate-600" for="countUnitSelect">Satuan Hitung</label>
                             <select id="countUnitSelect" class="w-full mt-1 border border-slate-300 rounded-xl px-2.5 py-2.5 text-xs font-semibold"></select>
+                            <p id="countUnitHint" class="text-[10px] text-slate-400 mt-1">Satuan dasar dari Stok Harian; satuan kemasan diatur Admin di Pengaturan → Konversi.</p>
                         </div>
                     </div>
                     <p id="countConvertHint" class="hidden text-[10px] text-slate-500 -mt-1"></p>

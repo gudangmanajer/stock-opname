@@ -229,6 +229,8 @@ export function normalizeState(raw, { empty = emptyState } = {}) {
     rolePermissions,
     /** Master data hasil menu Upload Data: { [gudang]: { stock, locations, conversions } } */
     master: raw.master && typeof raw.master === 'object' && !Array.isArray(raw.master) ? raw.master : {},
+    /** Satuan kemasan per gudang: { [wh]: { [unitLower]: { unit, factorToBase } } } */
+    packagingUnits: raw.packagingUnits && typeof raw.packagingUnits === 'object' && !Array.isArray(raw.packagingUnits) ? raw.packagingUnits : {},
     masterStock: Array.isArray(raw.masterStock) ? raw.masterStock : [],
     conversions: Array.isArray(raw.conversions) ? raw.conversions : [],
     driveUrl: str(raw.driveUrl),

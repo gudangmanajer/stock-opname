@@ -184,9 +184,11 @@ test('FORM SO menampilkan nama barang dari Stok Harian (tombol muat daftar baran
 
   const session = Object.values(ctx.state.sessions).find((s) => s.warehouseCode === 'PCL');
   assert.equal(session.items.length, 2, 'item sesi terisi dari stok harian');
-  const list = qs(app.document, '#itemListContainer');
-  assert.match(list.textContent, /Baut 10 mm/);
-  assert.match(list.textContent, /Mur 10 mm/);
+  // Daftar bawah hanya memuat barang yang sudah di-SO → nama barang muncul di dropdown.
+  const opts = Array.from(qs(app.document, '#mobileItemDropdown').options).map((o) => o.textContent);
+  assert.ok(opts.some((t) => t.includes('Baut 10 mm')), 'Baut 10 mm ada di dropdown');
+  assert.ok(opts.some((t) => t.includes('Mur 10 mm')), 'Mur 10 mm ada di dropdown');
+  assert.match(qs(app.document, '#itemListContainer').textContent, /belum di-SO/i, 'empty-state menawarkan lihat barang belum SO');
 });
 
 test('Pindah gudang lalu kembali: item sesi PCL otomatis terisi dari master', async () => {
@@ -221,5 +223,6 @@ test('Pindah gudang lalu kembali: item sesi PCL otomatis terisi dari master', as
 
   const pcl = Object.values(ctx.state.sessions).find((s) => s.warehouseCode === 'PCL');
   assert.equal(pcl.items.length, 1, 'sesi PCL terisi otomatis saat gudang dibuka kembali');
-  assert.match(qs(app.document, '#itemListContainer').textContent, /Ring 12 mm/);
+  const pclOpts = Array.from(qs(app.document, '#mobileItemDropdown').options).map((o) => o.textContent);
+  assert.ok(pclOpts.some((t) => t.includes('Ring 12 mm')), 'Ring 12 mm ada di dropdown');
 });

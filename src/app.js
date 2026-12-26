@@ -250,6 +250,8 @@ function showAuth(mode) {
   qs('#mainApp').style.display = 'none';
   qs('#mainApp').classList.add('hidden');
   const el = qs('#authScreen');
+  el.style.display = '';
+  el.removeAttribute('aria-hidden');
   el.classList.remove('hidden');
   renderAuthScreen(el, {
     mode: ctx.pendingLogin && mode === 'force-change-pin' ? 'force-change-pin' : mode,
@@ -275,6 +277,7 @@ function showAuthError(msg) {
 
 function openConnectionScreen() {
   const el = qs('#authScreen');
+  el.style.display = '';
   el.classList.remove('hidden');
   renderConnectionScreen(el, {
     current: ctx.connection,
@@ -385,7 +388,7 @@ async function handleLogout() {
   ctx.user = null;
   ctx.pendingLogin = null;
   ctx.state = normalizeState(emptyState());
-  ctx.ui = { view: 'FORM_SO', filter: 'ALL', subWarehouse: 'ALL', areas: [], search: '', adminTab: 'GUDANG', countItemId: null, verifyItemId: null, hiddenIds: new Set() };
+  ctx.ui = { view: 'FORM_SO', filter: 'DONE', subWarehouse: 'ALL', areas: [], search: '', adminTab: 'GUDANG', countItemId: null, verifyItemId: null, hiddenIds: new Set() };
   stopRealtime();
   removeKey(SESSION_KEY);
   closeAllModals();
@@ -545,7 +548,7 @@ async function onAuthenticated(payload, { skipPrefsPersist = false } = {}) {
   ctx.ui.sessionCode = wanted || availableSessions[0]?.code || sessionCodeFor(whCode);
   ctx.ui.subWarehouse = 'ALL';
   ctx.ui.areas = [];
-  ctx.ui.filter = prefs?.filter === 'PENDING' ? 'PENDING' : 'ALL';
+  ctx.ui.filter = prefs?.filter === 'PENDING' ? 'PENDING' : 'DONE';
   ctx.ui.view = 'FORM_SO';
 
   if (availableSessions.length === 0) {
@@ -756,7 +759,10 @@ function onCloudPatch(patch) {
  * RENDER UTAMA
  * ==================================================================== */
 function showMainApp() {
-  qs('#authScreen').classList.add('hidden');
+  const auth = qs('#authScreen');
+  auth.classList.add('hidden');
+  auth.style.display = 'none'; // jangan bergantung pada urutan CSS .hidden vs .auth-screen
+  auth.setAttribute('aria-hidden', 'true');
   const main = qs('#mainApp');
   main.style.display = '';
   main.classList.remove('hidden');
@@ -935,10 +941,15 @@ function renderFormControls() {
     ' • ' + (ctx.ui.areas.length === 0 ? 'Semua Area' : ctx.ui.areas.join(', '));
   qs('#activeAreaLabel').textContent = areaText;
   const sel = qs('#mobileItemDropdown');
-  const items = filteredItems();
+  // Dropdown = pilih nama barang untuk dihitung: semua item pada filter area/pencarian,
+  // tanpa menampilkan area, dan yang belum dihitung diletakkan di atas.
+  const items = dropdownItems();
+  const pending = items.filter((i) => i.status === STATUS.PENDING);
+  const done = items.filter((i) => i.status !== STATUS.PENDING);
   setChildren(sel, [
-    h('option', { value: '' }, `-- Pilih Nama Barang (${items.length}) --`),
-    ...items.map((i) => h('option', { value: i.id }, `${i.name} — ${i.area || 'Tanpa area'}`)),
+    h('option', { value: '' }, `-- Pilih Nama Barang (${pending.length} belum / ${items.length} total) --`),
+    ...(pending.length ? [h('optgroup', { label: 'Belum di-SO' }, pending.map((i) => dropdownOption(i)))] : []),
+    ...(done.length ? [h('optgroup', { label: 'Sudah di-SO' }, done.map((i) => dropdownOption(i)))] : []),
   ]);
   sel.value = '';
   const session = currentSession();
@@ -967,6 +978,26 @@ function matchesSub(item) {
   return (sub && item.subWarehouseId === sub.id) || item.subWarehouse === ctx.ui.subWarehouse;
 }
 
+/** Item untuk dropdown "Pilih Nama Barang": ikut filter sub gudang/area/pencarian, tanpa teks area. */
+function dropdownItems() {
+  const session = currentSession();
+  if (!session) return [];
+  const q = (ctx.ui.search || '').trim().toLowerCase();
+  return (session.items || [])
+    .filter((item) => matchesSub(item) && matchesArea(item) && !ctx.ui.hiddenIds.has(item.id))
+    .filter((item) => !q || `${item.name} ${item.sku} ${item.barcode}`.toLowerCase().includes(q))
+    .sort((a, b) => {
+      const ap = a.status === STATUS.PENDING ? 0 : 1;
+      const bp = b.status === STATUS.PENDING ? 0 : 1;
+      if (ap !== bp) return ap - bp;
+      return String(a.name).localeCompare(String(b.name), 'id');
+    });
+}
+
+function dropdownOption(item) {
+  return h('option', { value: item.id }, item.name);
+}
+
 function filteredItems() {
   const session = currentSession();
   if (!session) return [];
@@ -976,6 +1007,8 @@ function filteredItems() {
     if (!matchesArea(item)) return false;
     if (ctx.ui.hiddenIds.has(item.id)) return false;
     if (ctx.ui.filter === 'PENDING' && item.status !== STATUS.PENDING) return false;
+    // Default daftar FORM SO hanya menampilkan barang yang SUDAH di-SO (bukan semua item).
+    if (ctx.ui.filter !== 'PENDING' && ctx.ui.filter !== 'ALL' && item.status === STATUS.PENDING) return false;
     if (q) {
       const hay = `${item.name} ${item.sku} ${item.barcode} ${item.area} ${item.subWarehouse}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -1095,18 +1128,29 @@ function renderItemList() {
     return;
   }
   if (items.length === 0) {
-    const hasAny = (session.items || []).length > 0;
-    const hint = hasAny
-      ? null
-      : (perms().settings
+    const total = (session.items || []).length;
+    const pendingCount = (session.items || []).filter((i) => i.status === STATUS.PENDING).length;
+    const onlyDone = ctx.ui.filter !== 'PENDING' && ctx.ui.filter !== 'ALL';
+    let msg = 'Tidak ada barang pada filter/pencarian ini.';
+    let hint = null;
+    if (total === 0) {
+      msg = 'Belum ada barang di sesi ini.';
+      hint = perms().settings
         ? 'Daftar barang diambil dari Stok Harian: unggah di menu Upload Data, lalu daftar barang otomatis masuk ke sesi ini.'
-        : 'Belum ada barang di sesi ini. Minta Admin/Supervisor mengunggah Stok Harian di menu Upload Data.');
+        : 'Minta Admin/Supervisor mengunggah Stok Harian di menu Upload Data.';
+    } else if (onlyDone && pendingCount > 0) {
+      msg = 'Belum ada barang yang di-SO.';
+      hint = `Pilih nama barang pada dropdown di atas untuk mulai menghitung (${pendingCount} barang belum di-SO).`;
+    }
     setChildren(container, [h('div', { class: 'bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-xs text-slate-400 space-y-1' }, [
-      h('p', {}, hasAny ? 'Tidak ada barang pada filter/pencarian ini.' : 'Belum ada barang di sesi ini.'),
+      h('p', {}, msg),
       hint ? h('p', { class: 'text-[10px] text-slate-400' }, hint) : null,
-      hasAny && ctx.ui.areas.length > 0 ? h('button', { type: 'button', class: 'text-blue-600 font-bold', onclick: resetFilters }, 'Reset filter area') : null,
-      !hasAny && perms().settings
+      total > 0 && ctx.ui.areas.length > 0 ? h('button', { type: 'button', class: 'text-blue-600 font-bold', onclick: resetFilters }, 'Reset filter area') : null,
+      total === 0 && perms().settings
         ? h('button', { type: 'button', class: 'text-blue-600 font-bold', onclick: () => syncSessionFromMaster() }, 'Muat daftar barang dari Stok Harian')
+        : null,
+      total > 0 && onlyDone && pendingCount > 0
+        ? h('button', { type: 'button', class: 'text-blue-600 font-bold', onclick: () => setFilter('PENDING') }, `Lihat ${pendingCount} barang belum di-SO`)
         : null,
     ])]);
     return;
@@ -1148,7 +1192,7 @@ function renderVariantList() {
 }
 
 function renderNav() {
-  const map = { ALL: 'nav-ALL', PENDING: 'nav-PENDING', VARIANT: 'nav-VARIANT' };
+  const map = { DONE: 'nav-ALL', PENDING: 'nav-PENDING', VARIANT: 'nav-VARIANT' };
   for (const [key, id] of Object.entries(map)) {
     const el = qs(`#${id}`);
     if (!el) continue;
@@ -2049,9 +2093,89 @@ function renderAdminWarehouses(box) {
   ]);
 }
 
+/** Pengaturan → Konversi: satuan kemasan global per gudang + konversi per barang. */
 function renderAdminConversions(box) {
+  const whCode = activeWarehouseCode();
+
+  /* --- Satuan kemasan (berlaku untuk semua barang di gudang ini) --- */
+  const packList = h('div', { class: 'space-y-1 text-[11px] text-slate-700' }, 'Memuat…');
+  const unitName = h('input', {
+    type: 'text', placeholder: 'Satuan (mis. Box)', 'aria-label': 'Nama satuan kemasan',
+    class: 'flex-1 border border-slate-300 rounded-lg px-2 py-1.5 text-xs',
+  });
+  const unitFactor = h('input', {
+    type: 'text', inputmode: 'decimal', placeholder: 'Isi (mis. 12)', 'aria-label': 'Isi satuan kemasan',
+    class: 'w-28 border border-slate-300 rounded-lg px-2 py-1.5 text-xs',
+  });
+  const packMsg = h('p', { class: 'hidden text-[11px] font-semibold text-rose-600' }, '');
+
+  const loadPack = async () => {
+    try {
+      const res = await ctx.backend.packagingUnits(ctx.token, { warehouse: whCode });
+      const units = res?.units || [];
+      if (!units.length) {
+        setChildren(packList, [h('p', { class: 'text-slate-400' }, 'Belum ada satuan kemasan. Tambahkan mis. Box = 12.')]);
+        return;
+      }
+      setChildren(packList, units.map((u) => h('div', { class: 'flex items-center justify-between gap-2 border-b border-slate-100 pb-1 last:border-0' }, [
+        h('span', { class: 'font-bold text-slate-700' }, `${u.unit} = ${formatQty(u.factorToBase)} satuan dasar`),
+        h('button', {
+          type: 'button', class: 'text-rose-600 p-1', 'aria-label': `Hapus satuan ${u.unit}`,
+          onclick: async () => {
+            try {
+              await ctx.backend.deletePackagingUnit(ctx.token, u.unit, { warehouse: whCode });
+              await loadPack();
+              await syncSessionFromMaster({ silent: true });
+              showToast(`Satuan ${u.unit} dihapus`, { tone: 'success' });
+            } catch (err) { showToast(String(err?.message || 'Gagal menghapus satuan'), { tone: 'error' }); }
+          },
+        }, [icon('trash-2', 'w-4 h-4')]),
+      ])));
+    } catch (err) {
+      setChildren(packList, [h('p', { class: 'text-slate-400' }, String(err?.message || 'Daftar satuan tidak tersedia.'))]);
+    }
+  };
+
+  const savePack = h('button', {
+    type: 'button', class: 'bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg',
+    onclick: async () => {
+      packMsg.classList.add('hidden');
+      const unit = unitName.value.trim();
+      const factor = Number(String(unitFactor.value).replace(',', '.'));
+      if (!unit) { packMsg.textContent = 'Nama satuan wajib diisi.'; packMsg.classList.remove('hidden'); return; }
+      if (!Number.isFinite(factor) || factor <= 0) { packMsg.textContent = 'Isi satuan harus angka > 0 (mis. 12).'; packMsg.classList.remove('hidden'); return; }
+      try {
+        await ctx.backend.savePackagingUnit(ctx.token, { unit, factorToBase: factor, warehouse: whCode });
+        unitName.value = '';
+        unitFactor.value = '';
+        await loadPack();
+        await syncSessionFromMaster({ silent: true });
+        showToast(`Satuan kemasan ${unit} disimpan`, { tone: 'success' });
+        renderAdminContent();
+      } catch (err) { packMsg.textContent = String(err?.message || 'Gagal menyimpan satuan'); packMsg.classList.remove('hidden'); }
+    },
+  }, 'Simpan Satuan');
+
+  const packCard = adminCard([
+    h('p', { class: 'text-xs font-extrabold text-slate-800' }, 'Satuan Kemasan (semua barang)'),
+    h('p', { class: 'text-[11px] text-slate-500' },
+      `Daftar satuan kemasan untuk gudang ${whCode}. Satuan ini muncul di dropdown "Satuan Hitung" form SO, di samping satuan dasar dari kolom Satuan stok harian. `
+      + 'Nilai ini menjadi default untuk semua barang; bila isi kemasan suatu barang berbeda, atur khusus di bagian "Konversi Satuan per Barang" di bawah.'),
+    packList,
+    h('div', { class: 'flex flex-wrap gap-2 items-center' }, [unitName, unitFactor, savePack]),
+    packMsg,
+  ]);
+
+  const itemsBox = h('div', { class: 'space-y-2' });
+  setChildren(box, [packCard, itemsBox]);
+  loadPack();
+  renderAdminItemConversions(itemsBox);
+}
+
+/** Konversi satuan per barang (bagian dari Pengaturan → Konversi). */
+function renderAdminItemConversions(box) {
   const session = currentSession();
-  if (!session) { setChildren(box, [h('p', { class: 'text-xs text-slate-500' }, 'Belum ada sesi.')]); return; }
+  if (!session) { setChildren(box, [adminCard([h('p', { class: 'text-xs text-slate-500' }, 'Belum ada sesi. Pilih nama barang di form SO untuk mengatur konversi per barang.')])]); return; }
   const items = session.items || [];
   if (items.length === 0) { setChildren(box, [adminCard([h('p', { class: 'text-xs text-slate-500' }, 'Belum ada barang di sesi ini. Import item terlebih dahulu.')])]); return; }
   const itemSel = h('select', { class: 'w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold', 'aria-label': 'Pilih barang' },
@@ -2198,7 +2322,43 @@ function renderAdminUpload(box) {
     class: 'block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700',
     'aria-label': `Pilih file ${UPLOAD_LABELS[kind]}`,
   });
+  /** Nama file yang dipilih/diunggah harus terlihat (bukan hanya di input file). */
+  const fileInfo = h('div', { id: 'uploadFileName', class: 'hidden text-[11px]' });
+  const showFileName = (name, extra = '') => {
+    if (!name) { fileInfo.classList.add('hidden'); fileInfo.textContent = ''; return; }
+    fileInfo.classList.remove('hidden');
+    fileInfo.textContent = `📄 ${name}${extra ? ` • ${extra}` : ''}`;
+  };
+  fileInput.addEventListener('change', () => {
+    const f = fileInput.files && fileInput.files[0];
+    showFileName(f ? f.name : '', f ? `${Math.max(1, Math.round((f.size || 0) / 1024))} KB` : '');
+  });
   const resultBox = h('div', { class: 'text-[11px] text-slate-600 space-y-1' });
+
+  /* Riwayat file yang sudah diunggah (disimpan di server per gudang). */
+  const historyBox = h('div', { class: 'text-[11px] text-slate-600 space-y-1' }, 'Memuat riwayat…');
+  const refreshUploads = async () => {
+    try {
+      const res = await ctx.backend.masterUploads(ctx.token, { warehouse: whCode, limit: 8 });
+      const list = res?.uploads || [];
+      if (!list.length) {
+        setChildren(historyBox, [h('p', { class: 'text-slate-400' }, 'Belum ada file yang diunggah untuk gudang ini.')]);
+        return;
+      }
+      setChildren(historyBox, list.map((u) => h('div', { class: 'flex items-start justify-between gap-2 border-b border-slate-100 pb-1 last:border-0' }, [
+        h('div', { class: 'min-w-0' }, [
+          h('p', { class: 'font-bold text-slate-700 truncate' }, `📄 ${u.fileName || '(tanpa nama file)'}`),
+          h('p', { class: 'text-[10px] text-slate-500' },
+            `${UPLOAD_LABELS[u.kind] || u.kind} • ${u.inserted || 0} baru, ${u.updated || 0} diperbarui, ${u.skipped || 0} dilewati`
+            + `${u.uploadedBy ? ` • ${u.uploadedBy}` : ''}`),
+        ]),
+        h('span', { class: 'shrink-0 text-[10px] text-slate-400' }, u.uploadedAt ? formatDateTime(u.uploadedAt) : ''),
+      ])));
+    } catch (err) {
+      setChildren(historyBox, [h('p', { class: 'text-slate-400' }, String(err?.message || 'Riwayat unggahan tidak tersedia.'))]);
+    }
+  };
+  refreshUploads();
 
   const templateBtn = h('button', {
     type: 'button',
@@ -2230,6 +2390,16 @@ function renderAdminUpload(box) {
           return;
         }
         const res = await ctx.backend.masterUpload(ctx.token, kind, rows, { warehouse: whCode });
+        const fileName = file.name || '';
+        showFileName(fileName, `${res.inserted} baru, ${res.updated} diperbarui`);
+        if (fileName) {
+          try {
+            await ctx.backend.masterLogUpload(ctx.token, {
+              kind, fileName, inserted: res.inserted, updated: res.updated,
+              skipped: res.skipped + skipped, warehouse: whCode,
+            });
+          } catch (err) { console.warn('[upload] gagal mencatat riwayat', err); }
+        }
         resultBox.appendChild(h('p', { class: 'text-emerald-700 font-bold' },
           `${UPLOAD_LABELS[kind]}: ${res.inserted} baris baru, ${res.updated} diperbarui, ${res.skipped + skipped} dilewati.`));
         // Langsung isi/perbarui daftar barang di sesi terbuka dari master yang baru diunggah.
@@ -2261,8 +2431,14 @@ function renderAdminUpload(box) {
       h('p', { class: 'text-[11px] text-slate-500' }, `Kolom: ${UPLOAD_COLUMNS[kind].join(' · ')}`),
       h('p', { class: 'text-[11px] text-slate-500' }, UPLOAD_HELP[kind]),
       fileInput,
+      fileInfo,
       h('div', { class: 'max-h-32 overflow-y-auto border border-slate-200 rounded-lg p-2 bg-slate-50/60' }, [resultBox]),
       h('div', { class: 'flex items-center justify-between gap-2 flex-wrap' }, [templateBtn, uploadBtn]),
+    ]),
+    adminCard([
+      h('p', { class: 'text-xs font-extrabold text-slate-800' }, 'File yang Sudah Diunggah'),
+      h('p', { class: 'text-[11px] text-slate-500' }, `Riwayat unggahan gudang ${whCode} (8 terakhir).`),
+      historyBox,
     ]),
   ]);
   refreshIcons(box);
@@ -2729,7 +2905,8 @@ function wireStaticHandlers() {
   qs('#btnQuickForm').addEventListener('click', () => switchView('FORM_SO'));
   qs('#btnQuickScan').addEventListener('click', openScanModal);
 
-  qs('#nav-ALL').addEventListener('click', () => setFilter('ALL'));
+  // Tab "Sudah SO": daftar bawah hanya memuat barang yang sudah dihitung.
+  qs('#nav-ALL').addEventListener('click', () => setFilter('DONE'));
   qs('#nav-PENDING').addEventListener('click', () => setFilter('PENDING'));
   qs('#nav-BARCODE').addEventListener('click', openScanModal);
   qs('#nav-VARIANT').addEventListener('click', () => setFilter('VARIANT'));

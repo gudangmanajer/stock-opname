@@ -405,6 +405,38 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
     },
     /* ---------------- Master data (Upload Data) ---------------- */
 
+    /** Catat unggahan (nama file) ke riwayat master. */
+    async masterLogUpload(_t, { kind, fileName, inserted = 0, updated = 0, skipped = 0, warehouse = null }) {
+      return rpc('so_master_log_upload', {
+        p_token: authToken(), p_kind: kind, p_file_name: fileName,
+        p_inserted: inserted, p_updated: updated, p_skipped: skipped, p_warehouse: warehouse,
+      });
+    },
+
+    async masterUploads(_t, opts) {
+      return rpc('so_master_uploads', {
+        p_token: authToken(), p_warehouse: opts?.warehouse || null, p_limit: opts?.limit || 10,
+      });
+    },
+
+    /* ---------------- Satuan kemasan (Pengaturan → Konversi) ---------------- */
+
+    async packagingUnits(_t, opts) {
+      return rpc('so_packaging_units', { p_token: authToken(), p_warehouse: opts?.warehouse || null });
+    },
+
+    async savePackagingUnit(_t, { unit, factorToBase, warehouse = null }) {
+      return rpc('so_admin_save_packaging_unit', {
+        p_token: authToken(), p_unit: unit, p_factor: factorToBase, p_warehouse: warehouse,
+      });
+    },
+
+    async deletePackagingUnit(_t, unit, opts) {
+      return rpc('so_admin_delete_packaging_unit', {
+        p_token: authToken(), p_unit: unit, p_warehouse: opts?.warehouse || null,
+      });
+    },
+
     async masterUpload(_t, kind, rows, opts) {
       const res = await rpc('so_master_upload', {
         p_token: authToken(), p_kind: kind, p_rows: rows, p_warehouse: opts?.warehouse || null,

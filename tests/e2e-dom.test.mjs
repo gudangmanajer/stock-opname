@@ -26,6 +26,17 @@ async function claimAdmin(app, { name = 'Admin Uji', whCode = 'PCL', pin = '4829
   await wait(120);
 }
 
+
+/** Pilih barang lewat dropdown "Pilih Nama Barang" (form SO) — alur baru: daftar bawah hanya yang sudah SO. */
+function pickItemFromDropdown(app, name) {
+  const sel = qs(app.document, '#mobileItemDropdown');
+  const opt = Array.from(sel.options).find((o) => o.textContent.includes(name));
+  assert.ok(opt, `opsi dropdown untuk ${name} ada`);
+  sel.value = opt.value;
+  sel.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  return opt.value;
+}
+
 async function fillLogin(app, userLabel, pin) {
   const { document } = app;
   const sel = qs(document, '#loginUserSelect');
@@ -164,9 +175,8 @@ test('4) Blind count Counter: input Dus dikonversi, status disamarkan, sysQty ti
   assert.ok(qs(document, '#itemListContainer').textContent.includes('<img src=x'), 'nama tampil sebagai teks literal');
   assert.equal(app.window.__xss, undefined);
 
-  // Buka modal hitung Kertas HVS (demo: 120 Rim, konversi 1 Dus = 5 Rim)
-  const card = qsa(document, '#itemListContainer button').find((b) => b.textContent.includes('Kertas HVS A4'));
-  app.click(card);
+  // Buka modal hitung Kertas HVS lewat dropdown nama barang (demo: konversi 1 Dus = 5 Rim)
+  pickItemFromDropdown(app, 'Kertas HVS A4');
   await wait(60);
   assert.equal(qs(document, '#countModal').hidden, false);
   assert.equal(qs(document, '#countSystemInfo').classList.contains('hidden'), true, 'Counter tidak boleh lihat stok sistem');
@@ -317,14 +327,16 @@ test('9) Filter area/sub-gudang: pilihan area per sub-gudang; filter tidak bocor
   app.click(qsa(document, '#setupAreaChips button')[0]);
   app.click(qs(document, '#btnApplyArea'));
   await wait(60);
-  assert.ok(qs(document, '#itemListContainer').textContent.includes('Tinta Printer'));
-  assert.ok(!qs(document, '#itemListContainer').textContent.includes('Kertas HVS'));
+  let opts = Array.from(qs(document, '#mobileItemDropdown').options).map((o) => o.textContent);
+  assert.ok(opts.some((t) => t.includes('Tinta Printer')), 'barang Sub B ada di dropdown');
+  assert.ok(!opts.some((t) => t.includes('Kertas HVS')), 'barang Sub A tidak ikut terfilter');
   // Logout → login user NGY: filter harus bersih & tidak ada item PCL
   await doLogout(app);
   await fillLogin(app, 'Rizky Counter NGY', '482913');
   assert.match(qs(document, '#activeAreaLabel').textContent, /Semua Sub Gudang • Semua Area/);
-  assert.ok(qs(document, '#itemListContainer').textContent.includes('Kardus Packing'));
-  assert.ok(!qs(document, '#itemListContainer').textContent.includes('Kertas HVS'));
+  opts = Array.from(qs(document, '#mobileItemDropdown').options).map((o) => o.textContent);
+  assert.ok(opts.some((t) => t.includes('Kardus Packing')), 'barang gudang NGY ada');
+  assert.ok(!opts.some((t) => t.includes('Kertas HVS')), 'barang gudang PCL tidak bocor');
 });
 
 test('10) Reload memulihkan sesi login (auto-login) dan data tetap ada', async () => {

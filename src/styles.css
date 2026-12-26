@@ -79,10 +79,14 @@ nav.app-nav {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  display: flex;
   flex-direction: column;
   justify-content: center;
   padding: 20px;
+}
+
+/* `.hidden` (Tailwind) harus menang: layar login tidak boleh menutupi aplikasi. */
+.auth-screen:not(.hidden) {
+  display: flex;
 }
 
 .boot-screen {

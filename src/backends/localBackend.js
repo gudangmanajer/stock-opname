@@ -156,7 +156,34 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
     if (!m.stock) m.stock = {};
     if (!m.locations) m.locations = {};
     if (!m.conversions) m.conversions = {};
+    if (!Array.isArray(m.uploads)) m.uploads = [];
     return m;
+  }
+
+  /** Satuan kemasan per gudang: { [wh]: { [unitLower]: { unit, factorToBase, updatedAt } } } */
+  function packagingFor(wh) {
+    if (!state.packagingUnits || typeof state.packagingUnits !== 'object') state.packagingUnits = {};
+    if (!state.packagingUnits[wh]) state.packagingUnits[wh] = {};
+    return state.packagingUnits[wh];
+  }
+
+  /** Daftar semua satuan untuk item: satuan dasar + konversi per barang + satuan kemasan gudang. */
+  function unitsForItem(wh, sku, baseUnit, conversions) {
+    const out = [];
+    const seen = new Set([String(baseUnit || '').toLowerCase()]);
+    for (const c of conversions.filter((x) => x.sku === sku)) {
+      const key = c.unit.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ unit: c.unit, factorToBase: c.factorToBase });
+    }
+    for (const p of Object.values(packagingFor(wh))) {
+      const key = p.unit.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ unit: p.unit, factorToBase: p.factorToBase });
+    }
+    return out;
   }
 
   function maskedState(user, warehouseCode) {
@@ -387,6 +414,76 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       return { ok: true, kind, warehouse: wh, total: list.length, inserted, updated, skipped };
     },
 
+    /** Catat unggahan (nama file) agar riwayat file yang diunggah terlihat di menu Upload Data. */
+    async masterLogUpload(token, payload) {
+      const user = auth(token);
+      requirePerm(user, 'settings');
+      const wh = scopedWarehouse(user, payload?.warehouse);
+      const m = masterFor(wh);
+      const entry = {
+        id: uuid(),
+        kind: String(payload?.kind || 'stock'),
+        fileName: String(payload?.fileName || '').trim() || '(tanpa nama file)',
+        inserted: Math.max(0, Number(payload?.inserted) || 0),
+        updated: Math.max(0, Number(payload?.updated) || 0),
+        skipped: Math.max(0, Number(payload?.skipped) || 0),
+        uploadedAt: new Date().toISOString(),
+        uploadedBy: user.name,
+      };
+      m.uploads.unshift(entry);
+      m.uploads = m.uploads.slice(0, 30);
+      persist();
+      return entry;
+    },
+
+    async masterUploads(token, opts) {
+      const user = auth(token);
+      requirePerm(user, 'settings');
+      const wh = scopedWarehouse(user, opts?.warehouse);
+      const limit = Math.min(50, Math.max(1, Number(opts?.limit) || 10));
+      return { warehouse: wh, uploads: masterFor(wh).uploads.slice(0, limit) };
+    },
+
+    async packagingUnits(token, opts) {
+      const user = auth(token);
+      requirePerm(user, 'settings');
+      const wh = scopedWarehouse(user, opts?.warehouse);
+      return { warehouse: wh, units: Object.values(packagingFor(wh)).sort((a, b) => a.unit.localeCompare(b.unit)) };
+    },
+
+    async savePackagingUnit(token, payload) {
+      const user = auth(token);
+      requirePerm(user, 'settings');
+      const wh = scopedWarehouse(user, payload?.warehouse);
+      const unit = String(payload?.unit || '').trim();
+      const factor = Number(payload?.factorToBase);
+      if (!unit) throw new AppError('Nama satuan kemasan wajib diisi.');
+      if (!Number.isFinite(factor) || factor <= 0) throw new AppError('Isi satuan (mis. 1 Box = 12) harus lebih dari 0.');
+      const p = packagingFor(wh);
+      p[unit.toLowerCase()] = { unit, factorToBase: factor, updatedAt: new Date().toISOString() };
+      persist();
+      return { ok: true, warehouse: wh, units: Object.values(p).sort((a, b) => a.unit.localeCompare(b.unit)) };
+    },
+
+    async deletePackagingUnit(token, unit, opts) {
+      const user = auth(token);
+      requirePerm(user, 'settings');
+      const wh = scopedWarehouse(user, opts?.warehouse);
+      const p = packagingFor(wh);
+      const key = String(unit || '').trim().toLowerCase();
+      delete p[key];
+      // Bersihkan satuan tersebut dari item yang belum dihitung di gudang ini.
+      for (const sess of Object.values(state.sessions)) {
+        if (sess.warehouseCode !== wh) continue;
+        for (const item of sess.items) {
+          if (item.status !== STATUS.PENDING) continue;
+          item.units = (item.units || []).filter((u) => String(u.unit).toLowerCase() !== key);
+        }
+      }
+      persist();
+      return { ok: true, warehouse: wh, units: Object.values(p).sort((a, b) => a.unit.localeCompare(b.unit)) };
+    },
+
     async generateItemsFromMaster(token, sessionCode) {
       const user = auth(token);
       requirePerm(user, 'settings');
@@ -438,9 +535,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
             sess.items.push(target);
             inserted += 1;
           }
-          target.units = conversions
-            .filter((c) => c.sku === st.sku && c.unit.toLowerCase() !== st.baseUnit.toLowerCase())
-            .map((c) => ({ unit: c.unit, factorToBase: c.factorToBase }));
+          target.units = unitsForItem(sess.warehouseCode, st.sku, st.baseUnit, conversions);
         });
       }
       persist();

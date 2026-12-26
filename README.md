@@ -159,8 +159,23 @@ Tombol tersebut membentuk item sesi aktif:
 1. Ambil semua baris **Stok Harian** gudang aktif.
 2. Buat satu item per (barang × area/sub gudang) dari **Stok per Area**; barang tanpa baris area menjadi satu item tanpa area.
 3. Qty sistem per item: `Qty` area → qty master (hanya pada area pertama) → 0.
-4. Satuan dari **Master Konversi** ditautkan ke setiap item.
+4. Satuan item = **satuan dasar dari kolom `Satuan` Stok Harian**, ditambah **Master Konversi** per barang dan **Satuan Kemasan** gudang (lihat bawah).
 5. Item yang sudah dihitung (`COUNTED`/`VARIAN`/`VERIFIED`) tidak ditimpa (dihitung “dilewati”).
+
+### Form SO: pilih barang & daftar bawah
+
+- Dropdown **Pilih Nama Barang** hanya menampilkan **nama barang** (tanpa label area/sub gudang) dan dikelompokkan “Belum di-SO” / “Sudah di-SO”.
+- Daftar di bawah form **hanya menampilkan barang yang sudah di-SO**. Bila belum ada, muncul tombol **“Lihat N barang belum di-SO”** untuk berpindah ke tab **Belum SO** (tab **Sudah SO** kembali ke daftar barang terhitung).
+
+### Satuan Hitung (satuan dasar + satuan kemasan)
+
+- Dropdown **Satuan Hitung** diisi dari satuan dasar kolom `Satuan` Stok Harian (mis. `PCS`, `SAK`) ditambah satuan kemasan yang dibuat Admin.
+- Admin membuat satuan kemasan di **Pengaturan → Konversi Satuan → “Satuan Kemasan”** (nama satuan + isi per kemasan, mis. `Box` = `12`). Nilai ini menjadi default untuk semua barang gudang tersebut; bila isi kemasan suatu barang berbeda, atur khusus di **“Konversi Satuan per Barang”**.
+- Menghapus satuan kemasan juga menghapusnya dari item yang belum dihitung.
+
+### File yang diunggah tampil
+
+- Setelah memilih berkas, nama + ukuran file tampil di kartu unggahan, dan setiap unggahan yang berhasil dicatat di server (tabel `master_uploads`) lalu ditampilkan pada kartu **“File yang Sudah Diunggah”** (nama file, jenis, jumlah baris baru/diperbarui/dilewati, waktu & petugas).
 
 ## Gudang aktif & akses semua gudang
 
