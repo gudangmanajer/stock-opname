@@ -744,6 +744,11 @@ function activeWarehouseCode() {
   return ctx.user?.warehouseCode || '';
 }
 
+/** Admin yang sedang melihat gudang lain hanya boleh melihat (menghitung tetap di gudang sendiri). */
+function isForeignWarehouse() {
+  return Boolean(ctx.user) && activeWarehouseCode() !== ctx.user.warehouseCode;
+}
+
 function warehouse() {
   const code = activeWarehouseCode();
   return ctx.state.warehouses.find((w) => w.code === code) || ctx.state.warehouses[0] || null;
@@ -770,6 +775,10 @@ function renderHeader() {
   qs('#mview-VARIANT').hidden = !p.variant;
   qs('#nav-VARIANT').hidden = !p.variant;
   renderWarehouseSwitch(p, whCode);
+  const readOnlyNote = qs('#whReadOnlyNote');
+  if (readOnlyNote) {
+    readOnlyNote.classList.toggle('hidden', !isForeignWarehouse());
+  }
 
   const sessList = sessionsForWarehouse(ctx.state.sessions, whCode);
   const sel = qs('#sessionSelect');
@@ -798,7 +807,7 @@ function renderHeader() {
     btn.className = 'py-2 px-1 rounded-lg transition flex items-center justify-center gap-1 whitespace-nowrap ' +
       (view === ctx.ui.view ? 'bg-white text-blue-700' : 'text-blue-100 hover:bg-white/10');
   }
-  qs('#fabAddManual').hidden = ctx.ui.view !== 'FORM_SO' || !session || session.status !== 'OPEN';
+  qs('#fabAddManual').hidden = ctx.ui.view !== 'FORM_SO' || !session || session.status !== 'OPEN' || isForeignWarehouse();
 }
 
 function renderSyncBadge() {
@@ -1220,6 +1229,10 @@ function unitAllowsDecimal(item, unit) {
 }
 
 function openCountModal(itemId) {
+  if (isForeignWarehouse()) {
+    showToast('Mode lihat gudang lain: hitung/verifikasi hanya di gudang utama Anda.', { tone: 'error' });
+    return;
+  }
   const session = currentSession();
   const item = findItem(itemId);
   if (!session || !item) return;
@@ -1386,6 +1399,10 @@ function replaceItem(session, itemId, next) {
 }
 
 function openVerifyModal() {
+  if (isForeignWarehouse()) {
+    showToast('Mode lihat gudang lain: hitung/verifikasi hanya di gudang utama Anda.', { tone: 'error' });
+    return;
+  }
   const item = findItem(ctx.ui.countItemId);
   if (!item) return;
   const p = perms();
@@ -1443,6 +1460,10 @@ async function confirmVerify() {
  * TAMBAH BARANG TEMUAN
  * ==================================================================== */
 function openAddManual() {
+  if (isForeignWarehouse()) {
+    showToast('Mode lihat gudang lain: tambah barang hanya di gudang utama Anda.', { tone: 'error' });
+    return;
+  }
   const session = currentSession();
   if (!session || session.status !== 'OPEN') { showToast('Sesi terkunci/ditutup.', { tone: 'error' }); return; }
   const wh = warehouse();
