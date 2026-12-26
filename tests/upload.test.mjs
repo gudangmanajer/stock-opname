@@ -162,3 +162,64 @@ test('master data lokal dipertahankan oleh normalizeState (tidak hilang saat rel
   const st = normalizeState(raw);
   assert.equal(st.master.PCL.stock.X1.qty, 3);
 });
+
+test('FORM SO menampilkan nama barang dari Stok Harian (tombol muat daftar barang)', async () => {
+  const app = await bootAdmin();
+  const ctx = ctxOf(app);
+
+  await ctx.backend.masterUpload(ctx.token, 'stock', [
+    { sku: 'AUTO-1', name: 'Baut 10 mm', category: 'Fastener', baseUnit: 'Pcs', qty: 60, price: 2500 },
+    { sku: 'AUTO-2', name: 'Mur 10 mm', category: 'Fastener', baseUnit: 'Pcs', qty: 40, price: 1500 },
+  ], { warehouse: 'PCL' });
+
+  app.click(qs(app.document, '#mview-FORM_SO'));
+  await wait(80);
+
+  const box = qs(app.document, '#itemListContainer');
+  assert.match(box.textContent, /Belum ada barang di sesi ini/);
+  const loadBtn = qsa(box, 'button').find((b) => b.textContent.includes('Muat daftar barang dari Stok Harian'));
+  assert.ok(loadBtn, 'tombol muat daftar barang tersedia saat sesi kosong');
+  app.click(loadBtn);
+  await wait(300);
+
+  const session = Object.values(ctx.state.sessions).find((s) => s.warehouseCode === 'PCL');
+  assert.equal(session.items.length, 2, 'item sesi terisi dari stok harian');
+  const list = qs(app.document, '#itemListContainer');
+  assert.match(list.textContent, /Baut 10 mm/);
+  assert.match(list.textContent, /Mur 10 mm/);
+});
+
+test('Pindah gudang lalu kembali: item sesi PCL otomatis terisi dari master', async () => {
+  const app = await bootAdmin();
+  const ctx = ctxOf(app);
+  await ctx.backend.masterUpload(ctx.token, 'stock', [
+    { sku: 'AUTO-9', name: 'Ring 12 mm', category: 'Fastener', baseUnit: 'Pcs', qty: 15, price: 800 },
+  ], { warehouse: 'PCL' });
+
+  // Gudang kedua lewat UI agar daftar gudang di klien ikut diperbarui.
+  app.click(qs(app.document, '#btnOpenAdmin'));
+  await wait(60);
+  app.click(qsa(app.document, '#adminTabs button').find((b) => b.textContent === 'Pengaturan'));
+  await wait(50);
+  app.click(qsa(app.document, '#settingsTabs button').find((b) => b.textContent === 'List Gudang'));
+  await wait(50);
+  const adminBox = qs(app.document, '#adminTabContent');
+  qsa(adminBox, 'input').find((i) => i.placeholder.startsWith('Kode baru')).value = 'NGY';
+  qsa(adminBox, 'input').find((i) => i.placeholder === 'Nama gudang baru').value = 'Gudang Nagoya';
+  app.click(qsa(adminBox, 'button').find((b) => b.textContent.includes('Tambah Gudang')));
+  await wait(150);
+  app.click(qs(app.document, '[data-close-modal="adminModal"]'));
+  await wait(80);
+
+  const sel = qs(app.document, '#whSelect');
+  sel.value = 'NGY';
+  sel.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await wait(250);
+  sel.value = 'PCL';
+  sel.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await wait(350);
+
+  const pcl = Object.values(ctx.state.sessions).find((s) => s.warehouseCode === 'PCL');
+  assert.equal(pcl.items.length, 1, 'sesi PCL terisi otomatis saat gudang dibuka kembali');
+  assert.match(qs(app.document, '#itemListContainer').textContent, /Ring 12 mm/);
+});

@@ -559,12 +559,47 @@ async function onAuthenticated(payload, { skipPrefsPersist = false } = {}) {
   startRealtime();
 }
 
+/** Sesi yang sudah dicoba diisi otomatis dari master (menghindari pengulangan). */
+const autoFilledSessions = new Set();
+
+/**
+ * Isi/perbarui item sesi dari master stok harian (Upload Data).
+ * Dipakai otomatis setelah unggahan dan saat sesi masih kosong, sehingga form SO
+ * langsung memuat nama barang dari stok harian yang diunggah.
+ */
+async function syncSessionFromMaster({ silent = false, onlyIfEmpty = false } = {}) {
+  const session = currentSession();
+  if (!session || session.status !== 'OPEN') return null;
+  if (!perms().settings) return null; // RPC so_master_generate_items butuh izin 'settings'
+  if (onlyIfEmpty) {
+    if ((session.items || []).length > 0) return null;
+    if (autoFilledSessions.has(session.code)) return null;
+    autoFilledSessions.add(session.code);
+  }
+  try {
+    const res = await ctx.backend.generateItemsFromMaster(ctx.token, session.code);
+    if (res && (res.inserted || res.updated)) {
+      if (!silent) {
+        showToast(`Daftar barang sesi ${session.code}: ${res.inserted} ditambah, ${res.updated} diperbarui.`, { tone: 'success' });
+      }
+      await refreshLocalFromServer();
+    }
+    return res;
+  } catch (err) {
+    autoFilledSessions.delete(session.code);
+    if (!silent) showToast(String(err?.message || 'Gagal mengisi item sesi dari master'), { tone: 'error' });
+    return null;
+  }
+}
+
 async function ensureSessionExists() {
   if (!ctx.user) return;
   const whCode = activeWarehouseCode();
   const list = sessionsForWarehouse(ctx.state.sessions, whCode);
   if (list.length > 0) {
     if (!ctx.state.sessions[ctx.ui.sessionCode]) ctx.ui.sessionCode = list[0].code;
+    // Sesi kosong + master stok harian sudah diunggah → isi otomatis agar form SO terisi.
+    await syncSessionFromMaster({ onlyIfEmpty: true });
     return;
   }
   const code = sessionCodeFor(whCode);
@@ -1061,9 +1096,18 @@ function renderItemList() {
   }
   if (items.length === 0) {
     const hasAny = (session.items || []).length > 0;
+    const hint = hasAny
+      ? null
+      : (perms().settings
+        ? 'Daftar barang diambil dari Stok Harian: unggah di menu Upload Data, lalu daftar barang otomatis masuk ke sesi ini.'
+        : 'Belum ada barang di sesi ini. Minta Admin/Supervisor mengunggah Stok Harian di menu Upload Data.');
     setChildren(container, [h('div', { class: 'bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-xs text-slate-400 space-y-1' }, [
       h('p', {}, hasAny ? 'Tidak ada barang pada filter/pencarian ini.' : 'Belum ada barang di sesi ini.'),
+      hint ? h('p', { class: 'text-[10px] text-slate-400' }, hint) : null,
       hasAny && ctx.ui.areas.length > 0 ? h('button', { type: 'button', class: 'text-blue-600 font-bold', onclick: resetFilters }, 'Reset filter area') : null,
+      !hasAny && perms().settings
+        ? h('button', { type: 'button', class: 'text-blue-600 font-bold', onclick: () => syncSessionFromMaster() }, 'Muat daftar barang dari Stok Harian')
+        : null,
     ])]);
     return;
   }
@@ -2188,6 +2232,12 @@ function renderAdminUpload(box) {
         const res = await ctx.backend.masterUpload(ctx.token, kind, rows, { warehouse: whCode });
         resultBox.appendChild(h('p', { class: 'text-emerald-700 font-bold' },
           `${UPLOAD_LABELS[kind]}: ${res.inserted} baris baru, ${res.updated} diperbarui, ${res.skipped + skipped} dilewati.`));
+        // Langsung isi/perbarui daftar barang di sesi terbuka dari master yang baru diunggah.
+        const sync = await syncSessionFromMaster({ silent: true });
+        if (sync && (sync.inserted || sync.updated)) {
+          resultBox.appendChild(h('p', { class: 'text-emerald-700 font-bold' },
+            `Daftar barang sesi ${sync.sessionCode}: ${sync.inserted} item ditambah, ${sync.updated} diperbarui, ${sync.skipped} dilewati.`));
+        }
         renderAdminContent();
       } catch (err) {
         resultBox.appendChild(h('p', { class: 'text-rose-600 font-semibold' }, String(err?.message || 'Unggahan gagal.')));

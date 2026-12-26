@@ -149,7 +149,12 @@ menulis ke gudang aktif. Nama kolom tidak peka huruf besar/spasi (`Kode Barang` 
 | **Stok per Area** | Kode Barang · Nama Barang · Area · (Sub Gudang) | Sebaran lokasi. **Satu barang boleh di banyak area/sub gudang** — setiap baris menjadi satu item terpisah saat sesi diisi. Kolom `Qty` opsional bila stok per area diketahui; `A-01:Sub A` juga diterima. Sub gudang & area dibuat otomatis. |
 | **Master Konversi** | Kode Barang · Satuan · TBA | `TBA` (*to base amount*) = jumlah satuan dasar per 1 satuan, mis. `Box` `TBA 12` → 1 Box = 12 Pcs. Berlaku untuk semua item sesi barang tersebut. |
 
-Setelah master terisi, tombol **“Isi Item Sesi … dari Master”** membentuk item sesi aktif:
+Daftar barang di **FORM SO** diambil dari **Stok Harian**. Isi sesi dilakukan otomatis:
+- setelah unggahan Stok Harian / Sebaran Area / Master Konversi berhasil, item sesi terbuka langsung ditambah/diperbarui;
+- saat sesi masih **kosong** padahal master sudah ada (mis. setelah login atau pindah gudang), aplikasi mengisi otomatis sekali;
+- tombol **“Isi Item Sesi … dari Master”** (menu Upload Data) dan **“Muat daftar barang dari Stok Harian”** (di FORM SO saat kosong) tersedia untuk memaksa penyegaran.
+
+Tombol tersebut membentuk item sesi aktif:
 
 1. Ambil semua baris **Stok Harian** gudang aktif.
 2. Buat satu item per (barang × area/sub gudang) dari **Stok per Area**; barang tanpa baris area menjadi satu item tanpa area.

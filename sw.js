@@ -1,5 +1,5 @@
 /* Service worker Stock Opname — auto-generated saat build, jangan diedit manual. */
-const CACHE = 'so-cache-e3e87342a991';
+const CACHE = 'so-cache-6a8f6f49292c';
 const ASSETS = [
   "index.html",
   "styles.css",
