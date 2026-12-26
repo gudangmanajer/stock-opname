@@ -28,7 +28,9 @@ async function bundleApp() {
   const opts = {
     entryPoints: ['src/app.js'],
     bundle: true,
-    format: 'esm',
+    // WAJIB iife: index.html memuat app.js sebagai <script defer src> (script klasik).
+    // Format esm menyisakan pernyataan `export{}` -> SyntaxError di browser dan app tidak boot.
+    format: 'iife',
     target: ['es2020'],
     outfile: 'app.js',
     minify: !watch,
@@ -46,6 +48,19 @@ async function bundleApp() {
   }
   await esbuild.build(opts);
   log('app.js bundled');
+}
+
+function verifyClassicBundle() {
+  const code = readFileSync(join(root, 'app.js'), 'utf8');
+  try {
+    // Hanya di-parse, tidak dijalankan: memastikan tidak ada `export`/`import` tingkat atas
+    // yang ilegal pada script klasik (persis seperti yang dilakukan browser).
+    // eslint-disable-next-line no-new-func
+    new Function(code);
+  } catch (err) {
+    throw new Error(`app.js tidak bisa dimuat sebagai script klasik: ${err.message}`);
+  }
+  log('app.js lolos parse sebagai script klasik');
 }
 
 function copyVendor() {
@@ -195,6 +210,7 @@ async function main() {
   mkdirSync(join(root, 'icons'), { recursive: true });
   runTailwind();
   await bundleApp();
+  if (!watch) verifyClassicBundle();
   copyVendor();
   generateManifest();
   generateServiceWorker();
