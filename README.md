@@ -161,7 +161,14 @@ Setelah master terisi, tombol **“Isi Item Sesi … dari Master”** membentuk 
 
 - Tampilan aplikasi mengikuti **gudang utama user yang login**.
 - **Admin** mendapat pemilih gudang di header (izin `allWarehouses`) sehingga dapat melihat & mengelola data gudang mana pun; pilihan ini juga menentukan gudang tujuan unggahan master.
-- Role lain tetap terkunci pada gudangnya (ditegakkan di RPC/backend lokal).
+- Role lain mendapat pemilih gudang yang berisi **gudang pilihannya** (lihat di bawah) dan tetap terkunci pada daftar itu — ditegakkan di RPC/backend lokal melalui `private.has_warehouse()`.
+
+## Pengaturan → Staf & PIN (checklist gudang + edit)
+
+- Gudang pilihan staf berupa **checklist** (bukan dropdown), sehingga satu staf boleh ditugaskan ke beberapa gudang. Gudang pertama yang dicentang menjadi **gudang utama** (ditandai label “utama”) dan dipakai sebagai default saat login.
+- Setiap staf punya tombol **Edit** untuk mengubah nama, role, checklist gudang, dan status aktif; tombol **Reset PIN** ada di dalam panel edit.
+- Kolom database: `profiles.warehouse_code` (gudang utama) + `profiles.warehouse_codes text[]` (seluruh gudang pilihan). RPC `so_admin_add_user` / `so_admin_update_user` menerima `p_warehouse_codes text[]`.
+- Akses ditegakkan di server: menghitung, memverifikasi, menambah barang, dan mengisi item sesi hanya berlaku untuk gudang di checklist user (Admin: semua gudang).
 
 ## Alur peran
 

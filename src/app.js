@@ -429,10 +429,18 @@ function applyStatePayload(payload) {
     subWarehouses: (w.subWarehouses || []).map((s) => ({ id: s.id, name: s.name })),
     areas: (w.areas || []).map((a) => ({ id: a.id, code: a.code, subWarehouseId: a.subWarehouseId || null })),
   }));
-  ctx.state.users = users.map((u) => ({
-    id: u.id, name: u.name || 'User', role: u.role || ROLE.COUNTER, warehouseCode: u.warehouseCode || '',
-    mustChangePin: u.mustChangePin === true, active: u.active !== false, pinHash: u.pinHash || null,
-  }));
+  ctx.state.users = users.map((u) => {
+    const primary = u.warehouseCode || '';
+    const codes = Array.isArray(u.warehouseCodes) && u.warehouseCodes.length
+      ? u.warehouseCodes.filter(Boolean)
+      : (primary ? [primary] : []);
+    if (primary && !codes.includes(primary)) codes.unshift(primary);
+    return {
+      id: u.id, name: u.name || 'User', role: u.role || ROLE.COUNTER,
+      warehouseCode: primary, warehouseCodes: codes,
+      mustChangePin: u.mustChangePin === true, active: u.active !== false, pinHash: u.pinHash || null,
+    };
+  });
   ctx.state.rolePermissions = normalizeState({ ...emptyState(), rolePermissions: payload.rolePermissions || {} }).rolePermissions;
   ctx.state.driveUrl = payload.driveUrl || '';
 
@@ -733,20 +741,30 @@ function currentSession() {
   return ctx.state.sessions[ctx.ui.sessionCode] || null;
 }
 
-/**
- * Kode gudang aktif. Default: gudang utama user yang login (poin 5).
- * Admin dengan izin `allWarehouses` boleh berpindah ke gudang lain (poin 4).
- */
-function activeWarehouseCode() {
-  const p = perms();
-  const wanted = ctx.ui.whCode;
-  if (p.allWarehouses && wanted && ctx.state.warehouses.some((w) => w.code === wanted)) return wanted;
-  return ctx.user?.warehouseCode || '';
+/** Daftar gudang milik user (checklist Staf & PIN); elemen pertama = gudang utama. */
+function userWarehouseCodes(user = ctx.user) {
+  const list = Array.isArray(user?.warehouseCodes) ? user.warehouseCodes.filter(Boolean) : [];
+  if (user?.warehouseCode && !list.includes(user.warehouseCode)) list.unshift(user.warehouseCode);
+  return list.length ? list : (user?.warehouseCode ? [user.warehouseCode] : []);
 }
 
-/** Admin yang sedang melihat gudang lain hanya boleh melihat (menghitung tetap di gudang sendiri). */
-function isForeignWarehouse() {
-  return Boolean(ctx.user) && activeWarehouseCode() !== ctx.user.warehouseCode;
+/** Gudang yang boleh dipilih di header: Admin semua gudang, role lain gudang pilihannya. */
+function accessibleWarehouseCodes() {
+  if (!ctx.user) return [];
+  const all = ctx.state.warehouses.map((w) => w.code);
+  if (perms().allWarehouses) return all;
+  return userWarehouseCodes().filter((code) => all.includes(code));
+}
+
+/**
+ * Kode gudang aktif. Default: gudang utama user yang login (poin 5).
+ * Pilihan header dibatasi ke gudang yang boleh diakses (poin 4 & checklist gudang di Staf & PIN).
+ */
+function activeWarehouseCode() {
+  const allowed = accessibleWarehouseCodes();
+  const wanted = ctx.ui.whCode;
+  if (wanted && allowed.includes(wanted)) return wanted;
+  return ctx.user?.warehouseCode || allowed[0] || '';
 }
 
 function warehouse() {
@@ -775,10 +793,6 @@ function renderHeader() {
   qs('#mview-VARIANT').hidden = !p.variant;
   qs('#nav-VARIANT').hidden = !p.variant;
   renderWarehouseSwitch(p, whCode);
-  const readOnlyNote = qs('#whReadOnlyNote');
-  if (readOnlyNote) {
-    readOnlyNote.classList.toggle('hidden', !isForeignWarehouse());
-  }
 
   const sessList = sessionsForWarehouse(ctx.state.sessions, whCode);
   const sel = qs('#sessionSelect');
@@ -807,7 +821,7 @@ function renderHeader() {
     btn.className = 'py-2 px-1 rounded-lg transition flex items-center justify-center gap-1 whitespace-nowrap ' +
       (view === ctx.ui.view ? 'bg-white text-blue-700' : 'text-blue-100 hover:bg-white/10');
   }
-  qs('#fabAddManual').hidden = ctx.ui.view !== 'FORM_SO' || !session || session.status !== 'OPEN' || isForeignWarehouse();
+  qs('#fabAddManual').hidden = ctx.ui.view !== 'FORM_SO' || !session || session.status !== 'OPEN';
 }
 
 function renderSyncBadge() {
@@ -1229,10 +1243,6 @@ function unitAllowsDecimal(item, unit) {
 }
 
 function openCountModal(itemId) {
-  if (isForeignWarehouse()) {
-    showToast('Mode lihat gudang lain: hitung/verifikasi hanya di gudang utama Anda.', { tone: 'error' });
-    return;
-  }
   const session = currentSession();
   const item = findItem(itemId);
   if (!session || !item) return;
@@ -1399,10 +1409,6 @@ function replaceItem(session, itemId, next) {
 }
 
 function openVerifyModal() {
-  if (isForeignWarehouse()) {
-    showToast('Mode lihat gudang lain: hitung/verifikasi hanya di gudang utama Anda.', { tone: 'error' });
-    return;
-  }
   const item = findItem(ctx.ui.countItemId);
   if (!item) return;
   const p = perms();
@@ -1460,10 +1466,6 @@ async function confirmVerify() {
  * TAMBAH BARANG TEMUAN
  * ==================================================================== */
 function openAddManual() {
-  if (isForeignWarehouse()) {
-    showToast('Mode lihat gudang lain: tambah barang hanya di gudang utama Anda.', { tone: 'error' });
-    return;
-  }
   const session = currentSession();
   if (!session || session.status !== 'OPEN') { showToast('Sesi terkunci/ditutup.', { tone: 'error' }); return; }
   const wh = warehouse();
@@ -2220,10 +2222,10 @@ async function loadMasterSummary(whCode) {
   return ctx.backend.masterSummary(ctx.token, { warehouse: whCode });
 }
 
-/** Pindah gudang aktif (khusus Admin dengan izin allWarehouses). */
+/** Pindah gudang aktif di antara gudang yang boleh diakses user. */
 async function switchWarehouse(code) {
   if (!code || code === activeWarehouseCode()) return;
-  if (!perms().allWarehouses) return;
+  if (!accessibleWarehouseCodes().includes(code)) return;
   ctx.ui.whCode = code;
   ctx.ui.sessionCode = '';
   ctx.ui.areas = [];
@@ -2245,33 +2247,96 @@ function renderWarehouseSwitch(p, whCode) {
   const row = qs('#whSwitchRow');
   const sel = qs('#whSelect');
   if (!row || !sel) return;
-  if (!p.allWarehouses) { row.classList.add('hidden'); return; }
+  const allowed = accessibleWarehouseCodes();
+  if (allowed.length < 2) { row.classList.add('hidden'); return; }
   row.classList.remove('hidden');
-  setChildren(sel, ctx.state.warehouses.map((w) => h('option', { value: w.code, selected: w.code === whCode }, `${w.code} — ${w.name}`)));
+  setChildren(sel, ctx.state.warehouses
+    .filter((w) => allowed.includes(w.code))
+    .map((w) => h('option', { value: w.code, selected: w.code === whCode }, `${w.code} — ${w.name}`)));
   sel.value = whCode;
+}
+
+/** Checklist gudang (multi-pilih) — menggantikan dropdown gudang di Staf & PIN. */
+function warehouseChecklist(selectedCodes, { id = '', preferred = '', ariaLabel = 'Gudang pilihan' } = {}) {
+  const selected = Array.isArray(selectedCodes) ? selectedCodes : [];
+  let primary = '';
+  const boxes = ctx.state.warehouses.map((w) => {
+    const cb = h('input', {
+      type: 'checkbox', value: w.code, checked: selected.includes(w.code),
+      class: 'w-4 h-4 shrink-0 rounded border-slate-300 text-blue-600',
+    });
+    const tag = h('span', {
+      class: 'ml-auto shrink-0 text-[9px] font-extrabold uppercase tracking-wide text-emerald-700 bg-emerald-100 rounded px-1 hidden',
+    }, 'utama');
+    const row = h('label', {
+      class: 'flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer',
+    }, [cb, h('span', { class: 'truncate' }, `${w.code} — ${w.name}`), tag]);
+    cb.addEventListener('change', () => sync());
+    return { code: w.code, cb, tag, row };
+  });
+  const checked = () => boxes.filter((b) => b.cb.checked).map((b) => b.code);
+  function sync() {
+    const codes = checked();
+    primary = codes.includes(preferred) ? preferred : (codes[0] || '');
+    for (const b of boxes) b.tag.classList.toggle('hidden', b.code !== primary);
+  }
+  const wrap = h('div', {
+    id, class: 'grid grid-cols-1 sm:grid-cols-2 gap-1.5', role: 'group', 'aria-label': ariaLabel,
+  }, boxes.map((b) => b.row));
+  wrap.__codes = checked;
+  wrap.__primary = () => primary;
+  wrap.__sync = sync;
+  sync();
+  return wrap;
 }
 
 function renderAdminUsers(box) {
   const p = perms();
   const users = ctx.state.users;
+
   const cards = users.map((u) => {
-    const nameInput = h('input', { type: 'text', value: u.name, class: 'flex-1 border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold', 'aria-label': 'Nama user' });
-    const roleSel = h('select', { class: 'border border-slate-300 rounded-lg px-2 py-1.5 text-xs', 'aria-label': 'Role' },
-      Object.values(ROLE).map((r) => h('option', { value: r, selected: r === u.role }, ROLE_LABEL[r])));
-    const whSel = h('select', { class: 'border border-slate-300 rounded-lg px-2 py-1.5 text-xs', 'aria-label': 'Gudang' },
-      ctx.state.warehouses.map((w) => h('option', { value: w.code, selected: w.code === u.warehouseCode }, w.code)));
-    const activeCb = h('input', { type: 'checkbox', checked: u.active !== false, 'aria-label': 'Aktif' });
+    const ownCodes = userWarehouseCodes(u).filter((c) => ctx.state.warehouses.some((w) => w.code === c));
+    const chips = [
+      h('span', { class: 'text-[9px] font-extrabold uppercase tracking-wide text-blue-700 bg-blue-100 rounded px-1.5 py-0.5' }, ROLE_LABEL[u.role]),
+      ...(ownCodes.length ? ownCodes : [u.warehouseCode]).map((c) => h('span', {
+        class: 'text-[9px] font-bold text-slate-600 bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5',
+      }, c)),
+      u.active === false ? h('span', { class: 'text-[9px] font-bold text-rose-700 bg-rose-100 rounded px-1.5 py-0.5' }, 'Nonaktif') : null,
+      u.id === ctx.user?.id ? h('span', { class: 'text-[9px] font-bold text-emerald-700 bg-emerald-100 rounded px-1.5 py-0.5' }, 'Anda') : null,
+    ].filter(Boolean);
+
+    const nameInput = h('input', {
+      type: 'text', value: u.name, 'aria-label': `Nama ${u.name}`,
+      class: 'w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold',
+    });
+    const roleSel = h('select', { class: 'w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs', 'aria-label': `Role ${u.name}` },
+      Object.values(ROLE).map((r) => h('option', { value: r }, ROLE_LABEL[r])));
+    roleSel.value = u.role;
+    const activeCb = h('input', { type: 'checkbox', checked: u.active !== false, class: 'w-4 h-4 rounded border-slate-300 text-blue-600', 'aria-label': 'Aktif' });
+    const checklist = warehouseChecklist(ownCodes.length ? ownCodes : [u.warehouseCode], {
+      id: `staffWh-${u.id}`, preferred: u.warehouseCode, ariaLabel: `Gudang pilihan ${u.name}`,
+    });
+
+    const form = h('div', { class: 'hidden flex-col gap-2 border-t border-slate-200 pt-2 mt-1' });
+
     const saveBtn = h('button', {
       type: 'button', class: 'bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg',
       onclick: async () => {
+        const codes = checklist.__codes();
+        if (!codes.length) { showToast('Centang minimal satu gudang untuk staf ini.', { tone: 'error' }); return; }
+        if (!nameInput.value.trim()) { showToast('Nama wajib diisi', { tone: 'error' }); return; }
         try {
-          await ctx.backend.adminUpdateUser(ctx.token, { id: u.id, name: nameInput.value.trim(), role: roleSel.value, warehouseCode: whSel.value, active: activeCb.checked });
+          await ctx.backend.adminUpdateUser(ctx.token, {
+            id: u.id, name: nameInput.value.trim(), role: roleSel.value,
+            warehouseCode: checklist.__primary() || codes[0], warehouseCodes: codes,
+            active: activeCb.checked,
+          });
           await refreshLocalFromServer();
-          showToast('User diperbarui', { tone: 'success' });
+          showToast(`Data ${nameInput.value.trim()} diperbarui`, { tone: 'success' });
           renderAdminContent();
         } catch (err) { showToast(String(err?.message || 'Gagal memperbarui user'), { tone: 'error' }); }
       },
-    }, 'Simpan');
+    }, 'Simpan Perubahan');
     const pinBtn = h('button', {
       type: 'button', class: 'bg-amber-100 hover:bg-amber-200 text-amber-800 text-[11px] font-bold px-3 py-1.5 rounded-lg',
       onclick: async () => {
@@ -2285,32 +2350,70 @@ function renderAdminUsers(box) {
         } catch (err) { showToast(String(err?.message || 'Gagal reset PIN'), { tone: 'error' }); }
       },
     }, 'Reset PIN');
-    return adminCard([
-      h('div', { class: 'flex flex-wrap gap-2 items-center' }, [
-        nameInput, roleSel, whSel,
-        h('label', { class: 'flex items-center gap-1 text-[10px] font-bold text-slate-600' }, [activeCb, 'Aktif']),
-      ]),
-      h('div', { class: 'flex items-center justify-between gap-2' }, [
-        h('p', { class: 'text-[10px] text-slate-500' }, `${u.mustChangePin ? 'Wajib ganti PIN' : 'PIN aktif'} • ${u.id.slice(0, 8)}…`),
-        h('div', { class: 'flex gap-2' }, [pinBtn, saveBtn]),
-      ]),
+    const cancelBtn = h('button', {
+      type: 'button', class: 'bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold px-3 py-1.5 rounded-lg',
+      onclick: () => { form.classList.add('hidden'); form.classList.remove('flex'); },
+    }, 'Batal');
+    const editBtn = h('button', {
+      type: 'button', class: 'bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 text-[11px] font-bold px-3 py-1.5 rounded-lg',
+      onclick: () => {
+        const open = form.classList.contains('hidden');
+        form.classList.toggle('hidden', !open);
+        form.classList.toggle('flex', open);
+        if (open) nameInput.focus?.();
+      },
+    }, 'Edit');
+
+    setChildren(form, [
+      h('p', { class: 'text-[10px] font-extrabold uppercase tracking-wide text-slate-500' }, 'Nama'),
+      nameInput,
+      h('p', { class: 'text-[10px] font-extrabold uppercase tracking-wide text-slate-500' }, 'Gudang pilihan'),
+      h('p', { class: 'text-[10px] text-slate-500' }, 'Centang gudang yang boleh diakses staf ini. Gudang bertanda "utama" menjadi gudang default saat login.'),
+      checklist,
+      h('p', { class: 'text-[10px] font-extrabold uppercase tracking-wide text-slate-500' }, 'Role & status'),
+      roleSel,
+      h('label', { class: 'flex items-center gap-1.5 text-[11px] font-bold text-slate-600' }, [activeCb, 'Aktif']),
+      h('div', { class: 'flex flex-wrap gap-2' }, [saveBtn, pinBtn, cancelBtn]),
     ]);
+
+    const staffCard = adminCard([
+      h('div', { class: 'flex items-start justify-between gap-2' }, [
+        h('div', { class: 'min-w-0' }, [
+          h('p', { class: 'text-xs font-extrabold text-slate-800 truncate' }, u.name),
+          h('div', { class: 'flex flex-wrap items-center gap-1 mt-1' }, chips),
+        ]),
+        h('div', { class: 'shrink-0' }, editBtn),
+      ]),
+      h('p', { class: 'text-[10px] text-slate-500' }, `${u.mustChangePin ? 'Wajib ganti PIN' : 'PIN aktif'} • ${u.id.slice(0, 8)}…`),
+      form,
+    ]);
+    staffCard.dataset.staffId = u.id;
+    return staffCard;
   });
 
-  const addName = h('input', { type: 'text', placeholder: 'Nama staf baru', class: 'flex-1 border border-slate-300 rounded-lg px-2 py-1.5 text-xs' });
-  const addRole = h('select', { class: 'border border-slate-300 rounded-lg px-2 py-1.5 text-xs' },
-    Object.values(ROLE).map((r) => h('option', { value: r, selected: r === ROLE.COUNTER }, ROLE_LABEL[r])));
-  const addWh = h('select', { class: 'border border-slate-300 rounded-lg px-2 py-1.5 text-xs' },
-    ctx.state.warehouses.map((w) => h('option', { value: w.code }, w.code)));
-  const addPin = h('input', { type: 'password', inputmode: 'numeric', maxlength: '6', placeholder: 'PIN awal 6 digit', class: 'w-36 border border-slate-300 rounded-lg px-2 py-1.5 text-xs tracking-widest' });
+  const addName = h('input', { type: 'text', placeholder: 'Nama staf baru', class: 'w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs' });
+  const addRole = h('select', { class: 'w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs', 'aria-label': 'Role staf baru' },
+    Object.values(ROLE).map((r) => h('option', { value: r }, ROLE_LABEL[r])));
+  addRole.value = ROLE.COUNTER;
+  const addWh = warehouseChecklist(
+    (() => { const own = userWarehouseCodes().filter((c) => ctx.state.warehouses.some((w) => w.code === c)); return own.length ? own : [activeWarehouseCode()]; })(),
+    { id: 'staffAddWh', preferred: activeWarehouseCode(), ariaLabel: 'Gudang pilihan staf baru' },
+  );
+  const addPin = h('input', { type: 'password', inputmode: 'numeric', maxlength: '6', placeholder: 'PIN awal 6 digit', class: 'w-full sm:w-40 border border-slate-300 rounded-lg px-2 py-1.5 text-xs tracking-widest' });
   const addBtn = h('button', {
     type: 'button', class: 'bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg',
     onclick: async () => {
       const v = validateNewPin(addPin.value.trim());
       if (!addName.value.trim()) { showToast('Nama wajib diisi', { tone: 'error' }); return; }
+      const codes = addWh.__codes();
+      if (!codes.length) { showToast('Centang minimal satu gudang untuk staf ini.', { tone: 'error' }); return; }
       if (!v.ok) { showToast(v.message, { tone: 'error' }); return; }
       try {
-        await ctx.backend.adminAddUser(ctx.token, { name: addName.value.trim(), role: addRole.value, warehouseCode: addWh.value, pin: addPin.value.trim() });
+        await ctx.backend.adminAddUser(ctx.token, {
+          name: addName.value.trim(), role: addRole.value,
+          warehouseCode: addWh.__primary() || codes[0], warehouseCodes: codes,
+          pin: addPin.value.trim(),
+        });
         await refreshLocalFromServer();
         showToast('User ditambahkan; PIN wajib diganti saat login pertama', { tone: 'success' });
         renderAdminContent();
@@ -2318,10 +2421,15 @@ function renderAdminUsers(box) {
     },
   }, '+ Tambah Staf');
 
-  setChildren(box, [
-    ...(p.settings ? cards : []),
-    adminCard([h('p', { class: 'text-xs font-bold text-slate-700' }, 'Tambah Staf Baru'), h('div', { class: 'flex flex-wrap gap-2' }, [addName, addRole, addWh, addPin]), addBtn]),
+  const addCard = adminCard([
+    h('p', { class: 'text-xs font-bold text-slate-700' }, 'Tambah Staf Baru'),
+    h('p', { class: 'text-[10px] text-slate-500' }, 'Gudang pilihan berupa checklist — satu staf boleh ditugaskan ke beberapa gudang.'),
+    h('div', { class: 'flex flex-col gap-2' }, [addName, addRole, addWh, addPin]),
+    addBtn,
   ]);
+  addCard.dataset.staffAdd = '1';
+
+  setChildren(box, [...(p.settings ? cards : []), addCard]);
 }
 
 function renderAdminRoles(box) {

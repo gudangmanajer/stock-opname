@@ -53,12 +53,19 @@ function normalizeWarehouse(w, idx) {
 
 function normalizeUser(u, warehouseCodes) {
   const role = ROLES.includes(str(u.role).toUpperCase()) ? str(u.role).toUpperCase() : ROLE.COUNTER;
-  const wh = str(u.warehouseCode || u.warehouse || warehouseCodes[0] || 'PCL');
+  const picked = Array.isArray(u.warehouseCodes)
+    ? u.warehouseCodes.map((c) => str(c).toUpperCase()).filter((c) => warehouseCodes.includes(c))
+    : [];
+  const wh = str(u.warehouseCode || u.warehouse || picked[0] || warehouseCodes[0] || 'PCL');
+  const primary = warehouseCodes.includes(wh) ? wh : (picked[0] || warehouseCodes[0] || wh);
+  const codes = [primary, ...picked.filter((c) => c !== primary)];
   return {
     id: str(u.id) || uuid(),
     name: str(u.name || 'User').trim() || 'User',
     role,
-    warehouseCode: warehouseCodes.includes(wh) ? wh : (warehouseCodes[0] || wh),
+    warehouseCode: primary,
+    /** Gudang pilihan (checklist di Pengaturan → Staf & PIN); elemen pertama = gudang utama. */
+    warehouseCodes: codes,
     pinHash: str(u.pinHash) || null,
     mustChangePin: typeof u.mustChangePin === 'boolean' ? u.mustChangePin : true,
     active: u.active !== false,

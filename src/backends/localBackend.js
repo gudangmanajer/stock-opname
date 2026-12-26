@@ -40,7 +40,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
   function publicUserList() {
     return state.users.filter((u) => u.active).map((u) => ({
       id: u.id, name: u.name, role: u.role, warehouseCode: u.warehouseCode,
-      mustChangePin: u.mustChangePin, active: u.active,
+      warehouseCodes: userWarehouses(u).slice(), mustChangePin: u.mustChangePin, active: u.active,
     }));
   }
 
@@ -73,6 +73,18 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
 
   function warehouseByCode(code) {
     return state.warehouses.find((w) => w.code === code) || null;
+  }
+
+  /** Validasi checklist gudang user: minimal satu, unik, harus terdaftar; [0] = gudang utama. */
+  function normalizeWarehouseList(codes, fallback) {
+    const raw = Array.isArray(codes) && codes.length ? codes : [fallback];
+    const list = raw.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean);
+    const unique = [...new Set(list)];
+    for (const code of unique) {
+      if (!warehouseByCode(code)) throw new AppError(`Gudang ${code} tidak ditemukan.`);
+    }
+    if (!unique.length) throw new AppError('Pilih minimal satu gudang untuk staf ini.');
+    return unique;
   }
 
   function subName(id) {
@@ -113,12 +125,24 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
     return { ...log, oldQty: null, newQty: null, unit: '', statusBefore: null, statusAfter: null };
   }
 
-  /** Gudang efektif: Admin boleh memilih gudang lain, role lain tetap gudangnya sendiri. */
+  /** Daftar gudang milik user; elemen pertama = gudang utama. */
+  function userWarehouses(user) {
+    const list = Array.isArray(user?.warehouseCodes) ? user.warehouseCodes.filter(Boolean) : [];
+    if (user?.warehouseCode && !list.includes(user.warehouseCode)) list.unshift(user.warehouseCode);
+    return list.length ? list : (user?.warehouseCode ? [user.warehouseCode] : []);
+  }
+
+  /** Admin boleh semua gudang; role lain hanya gudang pilihannya (checklist Staf & PIN). */
+  function canAccessWarehouse(user, code) {
+    return Boolean(code) && (user?.role === ROLE.ADMIN || userWarehouses(user).includes(code));
+  }
+
+  /** Gudang efektif: Admin boleh memilih gudang mana pun, role lain gudang pilihannya. */
   function scopedWarehouse(user, warehouseCode) {
     const wanted = String(warehouseCode || '').trim().toUpperCase();
     if (!wanted || wanted === user.warehouseCode) return user.warehouseCode;
-    if (user.role !== ROLE.ADMIN) {
-      throw new AppError('Akses ditolak: hanya Admin yang dapat memilih gudang lain.');
+    if (!canAccessWarehouse(user, wanted)) {
+      throw new AppError('Akses ditolak: gudang ini tidak ada di daftar gudang Anda.');
     }
     if (!warehouseByCode(wanted)) throw new AppError(`Gudang ${wanted} tidak ditemukan.`);
     return wanted;
@@ -149,11 +173,11 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
     }
     const users = state.users.map((u) => ({
       id: u.id, name: u.name, role: u.role, warehouseCode: u.warehouseCode,
-      mustChangePin: u.mustChangePin, active: u.active,
+      warehouseCodes: userWarehouses(u).slice(), mustChangePin: u.mustChangePin, active: u.active,
       ...(u.id === user.id ? { pinHash: u.pinHash } : {}),
     }));
     return {
-      user: { id: user.id, name: user.name, role: user.role, warehouseCode: user.warehouseCode, mustChangePin: user.mustChangePin, active: user.active, pinHash: user.pinHash },
+      user: { id: user.id, name: user.name, role: user.role, warehouseCode: user.warehouseCode, warehouseCodes: userWarehouses(user).slice(), mustChangePin: user.mustChangePin, active: user.active, pinHash: user.pinHash },
       activeWarehouse: wh,
       warehouses: state.warehouses,
       users,
@@ -255,7 +279,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       persistSession();
       return {
         token: session.token,
-        user: { id: user.id, name: user.name, role: user.role, warehouseCode: user.warehouseCode, mustChangePin: user.mustChangePin, active: user.active, pinHash: user.pinHash },
+        user: { id: user.id, name: user.name, role: user.role, warehouseCode: user.warehouseCode, warehouseCodes: userWarehouses(user).slice(), mustChangePin: user.mustChangePin, active: user.active, pinHash: user.pinHash },
       };
     },
 
@@ -368,7 +392,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       requirePerm(user, 'settings');
       const sess = state.sessions[sessionCode] || Object.values(state.sessions).find((s) => s.code === sessionCode);
       if (!sess) throw new AppError('Sesi tidak ditemukan.');
-      if (sess.warehouseCode !== user.warehouseCode && user.role !== ROLE.ADMIN) {
+      if (!canAccessWarehouse(user, sess.warehouseCode)) {
         throw new AppError('Akses ditolak: sesi milik gudang lain.');
       }
       if (sess.status !== SESSION_STATUS.OPEN) throw new AppError(`Sesi sudah ${String(sess.status).toLowerCase()} dan tidak bisa diubah.`);
@@ -440,7 +464,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       const found = findItem(itemId);
       if (!found) throw new AppError('Barang tidak ditemukan.');
       const { session: sess, item } = found;
-      if (sess.warehouseCode !== user.warehouseCode) throw new AppError('Akses ditolak: barang milik gudang lain.');
+      if (!canAccessWarehouse(user, sess.warehouseCode)) throw new AppError('Akses ditolak: barang milik gudang lain.');
       if (sess.status !== SESSION_STATUS.OPEN) throw new AppError(`Sesi sudah ${sess.status.toLowerCase()} dan tidak bisa diubah.`);
       const qty = Number(inputQty);
       if (!Number.isFinite(qty) || qty < 0) throw new AppError('Qty harus angka ≥ 0.');
@@ -489,7 +513,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       const found = findItem(itemId);
       if (!found) throw new AppError('Barang tidak ditemukan.');
       const { session: sess, item } = found;
-      if (sess.warehouseCode !== user.warehouseCode) throw new AppError('Akses ditolak: barang milik gudang lain.');
+      if (!canAccessWarehouse(user, sess.warehouseCode)) throw new AppError('Akses ditolak: barang milik gudang lain.');
       if (sess.status !== SESSION_STATUS.OPEN) throw new AppError(`Sesi sudah ${sess.status.toLowerCase()} dan tidak bisa diubah.`);
       if (item.status !== STATUS.VARIANCE) throw new AppError('Hanya barang berstatus Selisih (Varian) yang dapat diverifikasi.');
 
@@ -515,7 +539,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       requirePerm(user, 'formSo');
       const sess = state.sessions[sessionCode] || Object.values(state.sessions).find((s) => s.code === sessionCode);
       if (!sess) throw new AppError('Sesi tidak ditemukan.');
-      if (sess.warehouseCode !== user.warehouseCode) throw new AppError('Akses ditolak: sesi milik gudang lain.');
+      if (!canAccessWarehouse(user, sess.warehouseCode)) throw new AppError('Akses ditolak: sesi milik gudang lain.');
       if (sess.status !== SESSION_STATUS.OPEN) throw new AppError(`Sesi sudah ${sess.status.toLowerCase()} dan tidak bisa diubah.`);
       const name = String(payload?.name || '').trim();
       if (!name || name.length > 200) throw new AppError('Nama barang wajib diisi (maks 200 karakter).');
@@ -565,7 +589,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
     async createSession(token, warehouseCode, code, note = '') {
       const user = auth(token);
       const wh = warehouseCode || user.warehouseCode;
-      if (wh !== user.warehouseCode && !['ADMIN', 'SUPERVISOR'].includes(user.role)) {
+      if (!canAccessWarehouse(user, wh) && !['ADMIN', 'SUPERVISOR'].includes(user.role)) {
         throw new AppError('Akses ditolak: hanya bisa membuat sesi untuk gudang sendiri.');
       }
       if (!/^[A-Za-z0-9][A-Za-z0-9_-]{2,40}$/.test(code || '')) throw new AppError('Kode sesi tidak valid.');
@@ -585,7 +609,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       if (!['OPEN', 'LOCKED', 'CLOSED'].includes(status)) throw new AppError('Status sesi tidak valid.');
       const sess = state.sessions[code] || Object.values(state.sessions).find((s) => s.code === code);
       if (!sess) throw new AppError('Sesi tidak ditemukan.');
-      if (sess.warehouseCode !== user.warehouseCode) throw new AppError('Akses ditolak: sesi milik gudang lain.');
+      if (!canAccessWarehouse(user, sess.warehouseCode)) throw new AppError('Akses ditolak: sesi milik gudang lain.');
       sess.status = status;
       sess.closedAt = status === 'OPEN' ? null : new Date().toISOString();
       sess.closedBy = status === 'OPEN' ? null : user.id;
@@ -599,15 +623,15 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       return { session: { code: sess.code, status: sess.status, closedAt: sess.closedAt }, log };
     },
 
-    async adminAddUser(token, { name, role, warehouseCode, pin }) {
+    async adminAddUser(token, { name, role, warehouseCode, warehouseCodes, pin }) {
       const user = auth(token);
       requireAdmin(user);
       if (![ROLE.ADMIN, ROLE.SUPERVISOR, ROLE.CHECKER, ROLE.COUNTER].includes(role)) throw new AppError('Role tidak valid.');
-      if (!warehouseByCode(warehouseCode)) throw new AppError('Gudang tidak ditemukan.');
-      if (!/^\d{6}$/.test(pin || '')) throw new AppError('PIN awal harus 6 digit angka.');
       if (!String(name || '').trim()) throw new AppError('Nama wajib diisi.');
+      if (!/^\d{6}$/.test(pin || '')) throw new AppError('PIN awal harus 6 digit angka.');
+      const whs = normalizeWarehouseList(warehouseCodes, warehouseCode);
       const created = {
-        id: uuid(), name: String(name).trim(), role, warehouseCode,
+        id: uuid(), name: String(name).trim(), role, warehouseCode: whs[0], warehouseCodes: whs,
         pinHash: await hashPin(pin), mustChangePin: true, active: true,
       };
       state.users.push(created);
@@ -616,7 +640,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       return safe;
     },
 
-    async adminUpdateUser(token, { id, name, role, warehouseCode, active }) {
+    async adminUpdateUser(token, { id, name, role, warehouseCode, warehouseCodes, active }) {
       const user = auth(token);
       requireAdmin(user);
       const target = getUserById(id);
@@ -628,12 +652,17 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       if (target.role === ROLE.ADMIN && (role !== ROLE.ADMIN || active === false) && adminsLeft === 0) {
         throw new AppError('Harus tersisa minimal satu Admin aktif.');
       }
+      const whs = normalizeWarehouseList(warehouseCodes, warehouseCode || target.warehouseCode);
       target.name = String(name || target.name).trim();
       target.role = role;
-      target.warehouseCode = warehouseCode || target.warehouseCode;
+      target.warehouseCode = whs[0];
+      target.warehouseCodes = whs;
       target.active = active !== false;
       persist();
-      return { id: target.id, name: target.name, role: target.role, warehouseCode: target.warehouseCode, active: target.active };
+      return {
+        id: target.id, name: target.name, role: target.role,
+        warehouseCode: target.warehouseCode, warehouseCodes: whs.slice(), active: target.active,
+      };
     },
 
     async adminResetPin(token, userId, newPin) {
@@ -711,7 +740,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       requirePerm(user, 'settings');
       const sess = state.sessions[sessionCode] || Object.values(state.sessions).find((s) => s.code === sessionCode);
       if (!sess) throw new AppError('Sesi tidak ditemukan.');
-      if (sess.warehouseCode !== user.warehouseCode) throw new AppError('Akses ditolak: sesi milik gudang lain.');
+      if (!canAccessWarehouse(user, sess.warehouseCode)) throw new AppError('Akses ditolak: sesi milik gudang lain.');
       const wh = warehouseByCode(sess.warehouseCode);
       let inserted = 0; let updated = 0; let skipped = 0;
       for (const row of rows) {
@@ -756,7 +785,7 @@ export function createLocalBackend({ stateKey = 'so_local_state_v2', tokenKey = 
       const found = findItem(itemId);
       if (!found) throw new AppError('Barang tidak ditemukan.');
       const { session: sess, item } = found;
-      if (sess.warehouseCode !== user.warehouseCode) throw new AppError('Akses ditolak: barang milik gudang lain.');
+      if (!canAccessWarehouse(user, sess.warehouseCode)) throw new AppError('Akses ditolak: barang milik gudang lain.');
       const clean = [];
       for (const u of units || []) {
         const unit = String(u.unit || '').trim();

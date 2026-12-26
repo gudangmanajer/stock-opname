@@ -359,9 +359,12 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
       }
       return res;
     },
-    async adminAddUser(_t, { name, role, warehouseCode, pin }) {
+    async adminAddUser(_t, { name, role, warehouseCode, warehouseCodes, pin }) {
+      const list = (Array.isArray(warehouseCodes) && warehouseCodes.length ? warehouseCodes : [warehouseCode])
+        .map((c) => String(c || '').trim().toUpperCase()).filter(Boolean);
       const res = await rpc('so_admin_add_user', {
-        p_token: authToken(), p_name: name, p_role: role, p_warehouse_code: warehouseCode, p_pin: pin,
+        p_token: authToken(), p_name: name, p_role: role,
+        p_warehouse_code: list[0] || warehouseCode, p_pin: pin, p_warehouse_codes: list,
       });
       if (lastState) {
         lastState.users = [...(lastState.users || []).filter((u) => u.id !== res.id), res];
@@ -369,10 +372,12 @@ export function createSupabaseBackend({ url, anonKey, storageKey = 'so_cloud_v2'
       }
       return res;
     },
-    async adminUpdateUser(_t, { id, name, role, warehouseCode, active }) {
+    async adminUpdateUser(_t, { id, name, role, warehouseCode, warehouseCodes, active }) {
+      const list = (Array.isArray(warehouseCodes) && warehouseCodes.length ? warehouseCodes : [warehouseCode])
+        .map((c) => String(c || '').trim().toUpperCase()).filter(Boolean);
       const res = await rpc('so_admin_update_user', {
         p_token: authToken(), p_user_id: id, p_name: name, p_role: role,
-        p_warehouse_code: warehouseCode, p_active: active !== false,
+        p_warehouse_code: list[0] || warehouseCode, p_active: active !== false, p_warehouse_codes: list,
       });
       if (lastState) {
         lastState.users = (lastState.users || []).map((u) => (u.id === res.id ? { ...u, ...res } : u));
